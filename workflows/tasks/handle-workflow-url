@@ -132,7 +132,8 @@ fi
 # Others run directly
 case "$workflow_name" in
     start-shortcut-story|start-github-issue|review-github-pr|fix-datadog-error|handle-datadog-incident|open-github-repo)
-        tmux display-popup "${popup_target[@]}" -E -w 80% -h 80% \
+        # ${arr[@]+...} guard: bash 3.2 under set -u treats an empty array as unbound
+        tmux display-popup ${popup_target[@]+"${popup_target[@]}"} -E -w 80% -h 80% \
             "bash $SCRIPT_DIR/launch-workflow '$workflow_name' '$url'"
         ;;
     *)
