@@ -118,6 +118,18 @@ ensure_planning_session() {
     echo "$session_name"
 }
 
+# Append display-popup flags mirroring the menu theme to the caller's popup_flags array.
+add_popup_theme() {
+    local border_lines border_style style
+    border_lines=$(tmux show-options -gqv menu-border-lines)
+    border_style=$(tmux show-options -gqv menu-border-style)
+    style=$(tmux show-options -gqv menu-style)
+    [ -n "$border_lines" ] && popup_flags+=(-b "$border_lines")
+    [ -n "$border_style" ] && popup_flags+=(-S "$border_style")
+    [ -n "$style" ] && popup_flags+=(-s "$style")
+    return 0
+}
+
 claude_session_names_file="${XDG_STATE_HOME:-$HOME/.local/state}/workflows/claude-session-names"
 wake_state_root="${XDG_STATE_HOME:-$HOME/.local/state}/workflows/wake"
 

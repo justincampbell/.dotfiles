@@ -1,0 +1,223 @@
+#!/bin/bash
+# Opens a review window for a PR or branch: its worktree (created if needed) with
+# `revise` writing comments and a verdict to files, and optionally the repo's dev
+# server on the worktree's own port. No Claude session.
+# Usage: review-station [--server] [--own-db] [--brief <file.md>] <github-pr-url | branch-name>
+
+set -euo pipefail
+
+[ -f "$HOME/.profile.local" ] && source "$HOME/.profile.local"
+source "$(dirname "$0")/../shared.sh"
+export PATH="$(cd "$(dirname "$0")" && pwd):$HOME/.dotfiles/bin:$PATH"
+
+usage() {
+    cat >&2 <<'EOF'
+Usage: review-station [--server | --server-only] [--own-db] [--brief <file.md>] [--author] <github-pr-url | branch-name>
+  --server       boot the repo's dev server in the worktree. Uses the main checkout's
+                 databases (real dev data) unless the branch adds migrations.
+  --server-only  boot or restart the server for an existing station; no review window,
+                 existing comments and verdict files are left alone.
+  --own-db       with a server: build the worktree's own databases instead (slower,
+                 required when the branch has migrations).
+  --brief        markdown shown in a pane above the diff (what the PR is, what to look at).
+  --keep-comments  keep revise's saved comments for this branch (resume an interrupted
+                 review); by default a station starts with none.
+  --ship         an approve verdict also runs `gh pr ready` and `gh pr merge --auto --squash`
+                 (PR URLs only); off by default.
+  --author       the session's own agent opened this for its PR: an approve verdict resumes
+                 it to take the PR out of draft (other verdicts resume it either way).
+  --queue        PR URLs: when someone is watching refocus, file a review ask instead and open
+                 nothing; the station opens when the item is started. Otherwise opens it now.
+EOF
+    exit 1
+}
+
+server=false
+review=true
+own_db=false
+brief=""
+keep_comments=""
+ship=false
+author_env=""
+queue=false
+while [[ "${1:-}" == --* ]]; do
+    case "$1" in
+        --server) server=true ;;
+        --server-only) server=true; review=false ;;
+        --own-db) own_db=true ;;
+        --keep-comments) keep_comments="REVIEW_KEEP_COMMENTS=1 " ;;
+        --ship) ship=true ;;
+        --author) author_env="REVIEW_AUTHOR=1 " ;;
+        --queue) queue=true ;;
+        --brief) brief=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift ;;
+        *) usage ;;
+    esac
+    shift
+done
+target="${1:-}"
+[ -n "$target" ] || usage
+
+# refocus-review maps these tags back to flags when the item is started
+if [ "$queue" = true ] && [ "$review" = true ] && [[ "$target" =~ /pull/([0-9]+) ]] \
+    && command -v refocus > /dev/null && refocus watching > /dev/null; then
+    pr="${BASH_REMATCH[1]}"
+    title=$(gh pr view "$target" --json title -q .title 2>/dev/null || true)
+    ask=(refocus ask "Review #$pr${title:+: $title}?" --kind review --url "$target")
+    [ -n "$brief" ] && ask+=(--body-file "$brief")
+    [ "$server" = true ] && ask+=(--tag station-server)
+    [ "$own_db" = true ] && ask+=(--tag station-own-db)
+    [ "$ship" = true ] && ask+=(--tag station-ship)
+    [ -n "$author_env" ] && ask+=(--tag station-author)
+    "${ask[@]}"
+    echo "Queued in refocus; the station opens when the item is started, and the verdict resumes this session."
+    exit 0
+fi
+[ "$queue" = true ] && echo "Nobody is watching refocus; opening the station now." >&2
+
+worktree_dir=$(prepare-worktree "$target")
+slug=$(basename "$worktree_dir")
+# PR number first: stacked PRs share a story number
+if [[ "$target" =~ /pull/([0-9]+) ]]; then
+    short="${BASH_REMATCH[1]}"
+else
+    short=$(echo "$slug" | grep -oE '[0-9]{4,}' | head -1 || true)
+    short="${short:-${slug:0:24}}"
+fi
+comments_file="/tmp/revise-${short}.md"
+verdict_file="/tmp/revise-${short}.verdict"
+signal="revise-${short}"
+if [ "$review" = true ]; then
+    open_station=$(tmux list-windows -a -F '#{@review}|#{session_name}:#{window_name}' 2>/dev/null \
+        | awk -F'|' -v n="$short" '$1 == n { print $2; exit }')
+    if [ -n "$open_station" ]; then
+        echo "A station for $short is already open ($open_station); leaving it and its comments as they are."
+        exit 0
+    fi
+    rm -f "$comments_file" "$verdict_file"
+fi
+
+if [ -n "${TMUX:-}" ]; then
+    session=$(tmux display-message -p '#S')
+else
+    # Started from refocus: open beside the asker's session so the verdict can resume it
+    session=$(session_for_path "$worktree_dir")
+    session="${session:-review-$short}"
+    tmux has-session -t "=$session" 2>/dev/null || tmux new-session -d -s "$session" -c "$worktree_dir"
+fi
+
+yml="$worktree_dir/.workflow.yml"
+url=""
+server_note=""
+if [ "$server" = true ] && [ -f "$yml" ]; then
+    server_cmd=$(yq eval '.worktree.server // ""' "$yml")
+    if [ -z "$server_cmd" ]; then
+        server_note="No worktree.server command in .workflow.yml; no server started"
+    else
+        env_prefix=""
+        if [ "$own_db" = true ]; then
+            own_db_cmd=$(yq eval '.worktree.own_db // ""' "$yml")
+            if [ -n "$own_db_cmd" ]; then
+                echo "Building this worktree's own databases..." >&2
+                (cd "$worktree_dir" && eval "$own_db_cmd") >&2
+            fi
+        else
+            # Reviews read real dev data from the main checkout's databases, which is
+            # only safe while the branch would not migrate them.
+            default_branch=$(git -C "$worktree_dir" symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@')
+            migration_paths=$(yq eval '.worktree.shared_db.migrations // [] | .[]' "$yml")
+            if [ -n "$migration_paths" ] && [ -n "$default_branch" ] \
+                && ! git -C "$worktree_dir" diff --quiet "origin/$default_branch...HEAD" -- $migration_paths; then
+                server_note="Branch adds migrations; not starting a server on the shared databases. Re-run with --own-db."
+                server_cmd=""
+            else
+                env_prefix=$(yq eval '.worktree.shared_db.env // {} | to_entries | map(.key + "=" + .value) | join(" ")' "$yml")
+            fi
+        fi
+    fi
+    # worktree.server_check: a preflight (credentials, tokens) whose failure message
+    # explains the fix. A server that dies seconds after boot is invisible to the
+    # launcher; a skipped one is reported here and exits 2.
+    server_check=$(yq eval '.worktree.server_check // ""' "$yml")
+    if [ -n "$server_cmd" ] && [ -n "$server_check" ]; then
+        if ! check_out=$(cd "$worktree_dir" && eval "$server_check" 2>&1); then
+            check_out=${check_out:-"server_check failed"}
+            server_note="server skipped: $check_out. Then: review-station --server-only $target"
+            server_cmd=""
+            server_skipped=true
+            if command -v refocus > /dev/null 2>&1 && ! refocus ls --all 2>/dev/null | grep -qiF "${check_out#*: }"; then
+                # worktree.server_fix: the command that clears the check, so the item can run it.
+                # Read from the main checkout; a worktree's copy is a snapshot from when it was made
+                repo_dir=$(dirname "$(git -C "$worktree_dir" rev-parse --path-format=absolute --git-common-dir)")
+                server_fix=$(yq eval '.worktree.server_fix // ""' "$repo_dir/.workflow.yml" 2>/dev/null || true)
+                restart="$(printf '%q --server-only %q' "$(cd "$(dirname "$0")" && pwd)/review-station" "$target")"
+                if [ -n "$server_fix" ]; then
+                    refocus add "$check_out" --command "$server_fix && $restart" --dir "$repo_dir" \
+                        --next "Runs the fix, then restarts the server (the review window and verdict files are untouched)" \
+                        --tag "from:review-station" > /dev/null 2>&1 || true
+                else
+                    refocus add "$check_out" \
+                        --next "Then from $repo_dir: review-station --server-only $target (the review window and verdict files are untouched)" \
+                        --tag "from:review-station" > /dev/null 2>&1 || true
+                fi
+            fi
+        fi
+    fi
+    if [ -n "$server_cmd" ]; then
+        # Restart on this worktree's port: stops a server a closed session left behind
+        # and clears its stale overmind socket
+        park-session "$worktree_dir" 2>/dev/null || true
+        server_window=$(tmux new-window -d -t "=$session" -n "server-$short" -c "$worktree_dir" -P -F '#{window_id}')
+        sleep 0.3
+        # A separate export statement: a VAR=x prefix would only apply to the first
+        # command of the server pipeline, and it runs after mise set the worktree's names
+        tmux send-keys -t "$server_window" "${env_prefix:+export $env_prefix; }$server_cmd" C-m
+        url_template=$(yq eval '.worktree.url // ""' "$yml")
+        if [ -n "$url_template" ]; then
+            url=$(cd "$worktree_dir" && { command -v mise > /dev/null && eval "$(mise env -s bash 2>/dev/null)"; eval "echo \"$url_template\""; })
+        fi
+        if [ -n "$env_prefix" ]; then
+            server_note="server booting in window server-$short on the main checkout's databases"
+        else
+            server_note="server booting in window server-$short on this worktree's databases"
+        fi
+    fi
+elif [ "$server" = true ]; then
+    server_note="No .workflow.yml in the worktree; no server started"
+fi
+
+# Windows get a login shell so mise exports the worktree's env before the command runs.
+# Always -d: the reviewer picks the window; never switch their client.
+if [ "$review" = true ]; then
+    review_window=$(tmux new-window -d -t "=$session" -n "review-$short" -c "$worktree_dir" -P -F '#{window_id}')
+    # Marks the window as a review awaiting a verdict; the window closes once the
+    # verdict is recorded, so its presence is the state.
+    tmux set-option -w -t "$review_window" @recon_activity review
+    tmux set-option -w -t "$review_window" @review "$short"
+    tmux set-option -w -t "$review_window" @review_target "$target"
+    [ -n "$brief" ] && tmux set-option -w -t "$review_window" @review_brief "$brief"
+    sleep 0.3
+    # `; exit` closes the window once the verdict is recorded
+    ship_env=""
+    if [ "$ship" = true ]; then
+        if [[ "$target" =~ /pull/([0-9]+) ]]; then
+            ship_env="REVIEW_SHIP_PR=${BASH_REMATCH[1]} "
+            tmux set-option -w -t "$review_window" @review_ship 1
+        else
+            echo "--ship needs a PR URL; ignoring it for $target" >&2
+        fi
+    fi
+    [ -n "$author_env" ] && tmux set-option -w -t "$review_window" @review_author 1
+    tmux send-keys -t "$review_window" "${ship_env}${author_env}${keep_comments}review-station-run '$comments_file' '$verdict_file' '$signal' '$brief' '$short'; exit" C-m
+fi
+
+echo "Worktree:  $worktree_dir"
+if [ "$review" = true ]; then
+    echo "Comments:  $comments_file  (written when revise exits)"
+    echo "Verdict:   $verdict_file  (verdict: approve | request-changes | none)"
+    echo "Signal:    tmux wait-for $signal  (fires when the verdict is recorded; scripts only)"
+    echo "If you own the PR: do not block on the signal. Keep watching the PR (rebase, CI, comments) and read the verdict file on your next cycle."
+fi
+[ -n "$url" ] && echo "URL:       $url"
+[ -n "$server_note" ] && echo "Server:    $server_note"
+[ "${server_skipped:-false}" = true ] && exit 2
+exit 0

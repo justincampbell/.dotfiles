@@ -3,8 +3,6 @@ model: opus
 tmux_windows:
   - name: ai
     command: "{{ai_cli}}"
-  - name: revise
-    command: "revise --dev"
   - name: rename
     command: "rename-tmux-session && exit"
 ---

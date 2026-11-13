@@ -6,8 +6,6 @@ setup_tasks:
 tmux_windows:
   - name: ai
     command: "{{ai_cli}}"
-  - name: revise
-    command: "revise --dev"
   - name: rename
     command: "rename-tmux-session && exit"
 ---
@@ -20,6 +18,8 @@ Review only the changes this PR introduces, not base-branch drift. First run `gi
 
 If there are no concerns, approve the PR. Before approving, check if I have a pending review draft on the PR. If so, submit that pending review as the approval via the GitHub API instead of creating a new review. Otherwise, use `gh pr review --approve` with no body.
 After approving, report the outcome, then run `cleanup-git-worktree` as your very last action: it returns at once and removes the worktree and this session in the background a few seconds later, so nothing after it will run.
+
+If you do not approve, the decision is mine and it must not sit in chat. Write a brief to `/tmp/review-brief-<PR number>.md` (two lines on what the PR does, then the findings by severity with file and line, your recommended verdict at the top), queue the review from this worktree with `review-station --queue --brief /tmp/review-brief-<PR number>.md {{arg1}}`, then run `end-workflow-session "<PR number>: not approved, review queued, recommended <verdict>"` as your last action.
 
 ## Authored PRs
 

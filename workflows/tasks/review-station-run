@@ -1,0 +1,137 @@
+#!/bin/bash
+# Runs revise inside a review-station window: brief pane above the diff, a
+# verdict after revise exits, then the tmux wait-for signal. Uses revise's own
+# --brief/--verdict when the installed version has them.
+# Usage: review-station-run <comments-file> <verdict-file> <signal> [brief-file] [station-id]
+# On approve the station is finished: its server is parked and the server-<id>
+# window closed. On request-changes both stay for the fix to come back to.
+
+set -uo pipefail
+
+comments="$1"
+verdict_file="$2"
+signal="$3"
+brief="${4:-}"
+station="${5:-}"
+
+help=$(revise --help 2>&1 || true)
+native_brief=false
+native_verdict=false
+native_fresh=false
+grep -q -- '--brief' <<< "$help" && native_brief=true
+grep -q -- '--verdict' <<< "$help" && native_verdict=true
+grep -q -- '--fresh' <<< "$help" && native_fresh=true
+
+args=(--output "$comments")
+
+# A station starts without revise's saved comments for the branch (restored by
+# file:line with no content check, so a rewritten branch resurrects stale ones);
+# REVIEW_KEEP_COMMENTS=1 keeps them to resume a review. revise's --fresh does this
+# itself once installed; until then the store file under $TMPDIR is removed here.
+if [ -z "${REVIEW_KEEP_COMMENTS:-}" ]; then
+    if [ "$native_fresh" = true ]; then
+        args+=(--fresh)
+    elif command -v shasum > /dev/null; then
+        store_key=$(printf '%s:%s' "$(git rev-parse --show-toplevel)" "$(git branch --show-current)" | shasum -a 256 | cut -c1-16)
+        rm -f "${TMPDIR:-/tmp}/revise/$store_key.json"
+    fi
+fi
+brief_pane=""
+if [ -n "$brief" ] && [ -f "$brief" ]; then
+    if [ "$native_brief" = true ]; then
+        args+=(--brief "$brief")
+    elif [ -n "${TMUX_PANE:-}" ]; then
+        viewer="less -R"
+        command -v bat > /dev/null && viewer="bat --paging=always --style=plain -l md"
+        brief_pane=$(tmux split-window -d -v -b -l 14 -P -F '#{pane_id}' "while :; do $viewer '$brief'; done")
+    fi
+fi
+[ "$native_verdict" = true ] && args+=(--verdict)
+
+revise "${args[@]}"
+
+[ -n "$brief_pane" ] && tmux kill-pane -t "$brief_pane" 2>/dev/null
+
+verdict=""
+if [ "$native_verdict" = true ] && [ -f "$comments" ]; then
+    verdict=$(sed -n '1s/^verdict: *//p' "$comments")
+fi
+if [ -z "$verdict" ]; then
+    echo
+    printf 'Verdict  [a] approve  [c] changes requested  [x] not done: '
+    read -r -n1 key
+    echo
+    case "$key" in
+        a|A) verdict=approve ;;
+        c|C) verdict=request-changes ;;
+        *) verdict=none ;;
+    esac
+fi
+
+echo "verdict: $verdict" > "$verdict_file"
+echo "Verdict:  $verdict  ($verdict_file)"
+[ -f "$comments" ] && echo "Comments: $comments"
+
+# A refocus review item for this PR is answered with the verdict and the comments. The
+# asker has usually ended and hears it through resume-workflow-session, so the item is
+# closed below once that worked; otherwise it stays answered for `claude --continue`.
+answered=false
+target=""
+[ -n "${TMUX_PANE:-}" ] && target=$(tmux show-options -wqv -t "$TMUX_PANE" @review_target 2>/dev/null || true)
+if [ "$verdict" != none ] && [ -n "$target" ] && command -v refocus > /dev/null; then
+    item=$(refocus show "$target" 2>/dev/null || true)
+    if [ -n "$item" ] && [ "$(jq -r '.kind + " " + .state' <<< "$item")" = "review open" ]; then
+        {
+            echo "verdict: $verdict"
+            if [ -f "$comments" ] && grep -v '^verdict:' "$comments" | grep -q '[^[:space:]]'; then
+                echo
+                grep -v '^verdict:' "$comments" | sed '/./,$!d'
+            fi
+        } | refocus answer "$target" --stdin > /dev/null \
+            && echo "refocus:  answered $(jq -r .id <<< "$item") with the verdict" \
+            && answered=true
+    fi
+fi
+
+if [ "$verdict" = approve ] && [ -n "$station" ]; then
+    park-session "$PWD" > /dev/null 2>&1 || true
+    tmux kill-window -t "server-$station" 2>/dev/null || true
+fi
+
+# Opt-in (review-station --ship): an approve verdict also marks the PR ready and
+# enables auto-merge, so an overnight review lands without a second visit.
+if [ "$verdict" = approve ] && [ -n "${REVIEW_SHIP_PR:-}" ]; then
+    gh pr ready "$REVIEW_SHIP_PR" > /dev/null 2>&1 || true
+    if gh pr merge "$REVIEW_SHIP_PR" --auto --squash; then
+        echo "Shipped:  #$REVIEW_SHIP_PR marked ready, auto-merge enabled"
+    else
+        echo "Ship failed for #$REVIEW_SHIP_PR; enable auto-merge by hand" >&2
+    fi
+fi
+
+feedback=false
+[ -f "$comments" ] && grep -v '^verdict:' "$comments" | grep -q '[^[:space:]]' && feedback=true
+heard=true
+if [ "$verdict" != approve ] || [ "$feedback" = true ] || [ -n "${REVIEW_AUTHOR:-}" ]; then
+    heard=false
+fi
+if [ -n "${TMUX_PANE:-}" ] && [ "$heard" = false ]; then
+    message="Review station ${station:-$signal} closed with verdict: $verdict."
+    if [ "$verdict" = approve ] && [ -n "${REVIEW_AUTHOR:-}" ]; then
+        message="$message Your PR is approved: take it out of draft (mark it ready and enable auto-merge), using the repo's pull-request skill if it has one."
+        [ "$feedback" = true ] && message="$message The reviewer's comments are in $comments; address them first."
+    elif [ "$feedback" = true ]; then
+        message="$message The reviewer's comments are in $comments; read them and act on them."
+    else
+        message="$message The reviewer left no comments, so they likely want to talk it through."
+    fi
+    [ "$verdict" = approve ] && [ -n "${REVIEW_AUTHOR:-}" ] \
+        || message="$message If the reviewer asks a question or wants to discuss, answer here and wait for them rather than ending the session."
+    "$(dirname "$0")/resume-workflow-session" -t "$TMUX_PANE" "$message" \
+        && echo "Agent:    resumed in the ai window with the verdict" \
+        && heard=true
+fi
+[ "$answered" = true ] && [ "$heard" = true ] && refocus done "$target" > /dev/null
+
+tmux wait-for -S "$signal"
+# The caller appends `; exit`, so the window closes once the verdict is recorded

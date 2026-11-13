@@ -117,15 +117,8 @@ show_workflow_menu() {
     status_file=$(mktemp -t workflow-menu-status.XXXXXX)
     echo "Detecting current repo..." > "$status_file"
 
-    # Mirror the user's menu theme on the popup, if set.
-    local border_lines border_style style
-    border_lines=$(tmux show-options -gqv menu-border-lines)
-    border_style=$(tmux show-options -gqv menu-border-style)
-    style=$(tmux show-options -gqv menu-style)
     local popup_flags=(-E -w 36 -h 3)
-    [ -n "$border_lines" ] && popup_flags+=(-b "$border_lines")
-    [ -n "$border_style" ] && popup_flags+=(-S "$border_style")
-    [ -n "$style" ] && popup_flags+=(-s "$style")
+    add_popup_theme
 
     tmux display-popup "${popup_flags[@]}" \
         "printf '\e[?25l'
@@ -215,6 +208,13 @@ show_workflow_menu() {
     menu_items+=("Edit project...")
     menu_items+=("$edkey")
     menu_items+=("run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh edit-project'")
+
+    # Review station: a PR's worktree with revise (and optionally its server), no Claude
+    local vkey=$(get_menu_key "review-station" "$used_keys")
+    used_keys="${used_keys}${vkey}"
+    menu_items+=("Review station...")
+    menu_items+=("$vkey")
+    menu_items+=("command-prompt -p 'PR URL or branch (--server to boot it):' \"run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh review-station:%1'\"")
 
     declare -F work_menu_items > /dev/null && work_menu_items
 
@@ -651,6 +651,15 @@ case "${1:-menu}" in
         trap '' HUP
         env -u TMUX_PANE bash "$WORKFLOWS_DIR/tasks/cleanup-git-worktree" "$worktree" \
             > "$HOME/.cache/cleanup-$(basename "$worktree").log" 2>&1 < /dev/null &
+        ;;
+    review-station:*)
+        # Runs in a popup from the current pane's repo so a bare branch name resolves.
+        args="${1#review-station:}"
+        pane_path=$(tmux display-message -p "#{pane_current_path}")
+        safe_path="${pane_path//\'/\'\\\'\'}"
+        safe_args="${args//\'/\'\\\'\'}"
+        tmux display-popup -E -w 80% -h 60% \
+            "cd '$safe_path' && bash $WORKFLOWS_DIR/tasks/review-station $safe_args; echo; read -p 'Enter to close'"
         ;;
     park)
         # Stop the dev server in the current worktree, keep its Claude session.

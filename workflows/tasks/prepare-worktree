@@ -1,0 +1,26 @@
+#!/bin/bash
+# Creates or reuses the worktree for a GitHub PR URL or a branch and runs the
+# repo's worktree setup (ports, databases); no tmux session, no Claude.
+# Usage: prepare-worktree <github-pr-url | branch-name>   (prints the worktree path)
+
+set -euo pipefail
+
+[ -f "$HOME/.profile.local" ] && source "$HOME/.profile.local"
+source "$(dirname "$0")/../shared.sh"
+export PATH="$(cd "$(dirname "$0")" && pwd):$HOME/.dotfiles/bin:$PATH"
+
+target="${1:-}"
+if [ -z "$target" ]; then
+    echo "Usage: prepare-worktree <github-pr-url | branch-name>" >&2
+    exit 1
+fi
+
+if [[ "$target" == https://github.com/* ]]; then
+    worktree_dir=$("$(dirname "$0")/checkout-github-pr" "$target")
+else
+    git rev-parse --git-dir > /dev/null 2>&1 || { echo "Run from inside the repo when passing a branch name" >&2; exit 1; }
+    worktree_dir=$("$(dirname "$0")/ensure-git-worktree" "$target")
+fi
+
+run_worktree_setup "$worktree_dir"
+echo "$worktree_dir"

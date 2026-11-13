@@ -1,0 +1,109 @@
+#!/bin/bash
+# refocus's `review` command: switches to the review station for the item's PR.
+# When none is open it builds one in a tmux popup, so the worktree setup and any
+# failure are visible, then switches there. Unlike agent-launched stations, the
+# reviewer asked for this one, so it switches their client and brings the terminal forward.
+# Usage: refocus-review              (reads REFOCUS_ITEM_* from refocus)
+#        refocus-review --in-popup <brief> <url> <short> <client>   (internal)
+
+set -euo pipefail
+export PATH="$(cd "$(dirname "$0")" && pwd):$HOME/.dotfiles/bin:$PATH"
+source "$(dirname "$0")/../shared.sh"
+
+station_window() {
+    tmux list-windows -a -F '#{@review}|#{window_id}' 2>/dev/null \
+        | awk -F'|' -v n="$1" '$1 == n { print $2; exit }'
+}
+
+if [ "${1:-}" = --in-popup ]; then
+    brief="$2" url="$3" short="$4" client="$5"
+    shift 5
+    echo "Opening the review station for #$short"
+    echo
+    # Unset so the station opens in the asker's session or its own, not the client's
+    if env -u TMUX -u TMUX_PANE review-station "$@" --brief "$brief" "$url" && window=$(station_window "$short") && [ -n "$window" ]; then
+        tmux switch-client -c "$client" -t "$window"
+        exit 0
+    fi
+    echo
+    read -r -n1 -p "The station did not open. Any key closes this. "
+    exit 1
+fi
+
+log="${TMPDIR:-/tmp}/refocus-review.log"
+exec >> "$log" 2>&1
+echo "--- $(date '+%F %T') ${REFOCUS_ITEM_ID:-?} ${REFOCUS_ITEM_URL:-}"
+
+# The TUI may run outside tmux, so name the client: the most recently active one
+client_line=$(tmux list-clients -F '#{client_activity} #{client_name} #{client_pid}' | sort -rn | head -1)
+[ -n "$client_line" ] || { echo "no tmux client attached" >&2; exit 1; }
+read -r _ client client_pid <<< "$client_line"
+
+fail() {
+    echo "$1" >&2
+    tmux display-message -c "$client" -d 5000 "refocus review: $1"
+    exit 1
+}
+
+# An item keyed by a story URL (its PR URL already belongs to another item) names the PR in next or body
+pr_url() {
+    local text="${REFOCUS_ITEM_URL:-}"$'\n'"${REFOCUS_ITEM_NEXT:-}"$'\n'
+    [ -s "${REFOCUS_ITEM_BODY_FILE:-}" ] && text+=$(cat "$REFOCUS_ITEM_BODY_FILE")
+    local found
+    found=$(grep -oE 'https://github\.com/[^/ ]+/[^/ ]+/pull/[0-9]+' <<< "$text" | head -1)
+    if [ -z "$found" ] && [[ "${REFOCUS_ITEM_SCOPE:-}" =~ ^([^/]+/[^/]+) ]]; then
+        local repo="${BASH_REMATCH[1]}" number
+        number=$(grep -oE '(PR #?|#)[0-9]{3,}' <<< "$text" | head -1 | grep -oE '[0-9]+')
+        [ -n "$number" ] && found="https://github.com/$repo/pull/$number"
+    fi
+    echo "$found"
+}
+
+url=$(pr_url)
+[[ "$url" =~ /pull/([0-9]+) ]] || fail "no pull request in ${REFOCUS_ITEM_ID:-the item}'s URL, next, or body"
+short="${BASH_REMATCH[1]}"
+
+# Bring the Mac app hosting that client to the front: first .app up its process tree
+pid="$client_pid"
+while [ -n "$pid" ] && [ "$pid" != 1 ]; do
+    comm=$(ps -o comm= -p "$pid")
+    if [[ "$comm" == *.app/* ]]; then
+        open -a "${comm%%.app/*}.app"
+        break
+    fi
+    pid=$(ps -o ppid= -p "$pid" | tr -d ' ')
+done
+
+window=$(station_window "$short")
+if [ -n "$window" ]; then
+    tmux switch-client -c "$client" -t "$window"
+    exit 0
+fi
+
+brief="${TMPDIR:-/tmp}/refocus-review-$REFOCUS_ITEM_ID.md"
+{
+    echo "# $REFOCUS_ITEM_TITLE"
+    [ -n "${REFOCUS_ITEM_FROM:-}" ] && printf '\nFrom %s\n' "$REFOCUS_ITEM_FROM"
+    [ -n "${REFOCUS_ITEM_NEXT:-}" ] && printf '\n%s\n' "$REFOCUS_ITEM_NEXT"
+    if [ -s "${REFOCUS_ITEM_BODY_FILE:-}" ]; then
+        echo
+        cat "$REFOCUS_ITEM_BODY_FILE"
+    fi
+} > "$brief"
+
+# Tags review-station --queue recorded for the flags its caller passed
+station_flags=()
+IFS=, read -ra tags <<< "${REFOCUS_ITEM_TAGS:-}"
+for tag in ${tags[@]+"${tags[@]}"}; do
+    case "$tag" in
+        station-author) station_flags+=(--author) ;;
+        station-own-db) station_flags+=(--own-db) ;;
+        station-server) station_flags+=(--server) ;;
+        station-ship) station_flags+=(--ship) ;;
+    esac
+done
+
+popup_flags=(-c "$client" -E -w 80% -h 80% -T " review #$short ")
+add_popup_theme
+tmux display-popup "${popup_flags[@]}" \
+    "$(printf '%q ' "$0" --in-popup "$brief" "$url" "$short" "$client" ${station_flags[@]+"${station_flags[@]}"})"

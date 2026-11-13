@@ -4,8 +4,6 @@ effort: high
 tmux_windows:
   - name: ai
     command: "{{ai_cli}}"
-  - name: revise
-    command: "revise --dev"
 ---
 
 You're starting a planning session for a Shortcut entity: {{arg1}}
