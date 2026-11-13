@@ -106,6 +106,8 @@ if tmux has-session -t "=$SESSION_NAME" 2>/dev/null; then
     exit 0
 fi
 
+CLAUDE_NAME=$(claude_session_name "$SESSION_ROOT" "$SESSION_NAME" "$SESSION_NAME")
+
 # Create session (detached)
 tmux new-session -d -s "$SESSION_NAME" -c "$SESSION_ROOT"
 
@@ -139,7 +141,7 @@ if [ "$WINDOW_COUNT" = "0" ] || [ "$WINDOW_COUNT" = "null" ]; then
     WINDOW_TARGET=$(tmux list-windows -t "$SESSION_NAME" -F '#{window_id}' | head -1)
     tmux rename-window -t "$WINDOW_TARGET" "ai"
     [ -n "$SESSION_ENV_EXPORTS" ] && tmux send-keys -t "$WINDOW_TARGET" "$SESSION_ENV_EXPORTS" C-m
-    tmux send-keys -t "$WINDOW_TARGET" "${WORKFLOW_AI_CLI:-claude}" C-m
+    tmux send-keys -t "$WINDOW_TARGET" "$(with_claude_name "${WORKFLOW_AI_CLI:-claude}" "$CLAUDE_NAME")" C-m
 fi
 
 # Process each window
@@ -168,7 +170,7 @@ for ((i=0; i<WINDOW_COUNT; i++)); do
         tmux send-keys -t "$WINDOW_TARGET" "$SESSION_ENV_EXPORTS" C-m
     fi
     if [ -n "$WINDOW_CMD" ]; then
-        tmux send-keys -t "$WINDOW_TARGET" "$WINDOW_CMD" C-m
+        tmux send-keys -t "$WINDOW_TARGET" "$(with_claude_name "$WINDOW_CMD" "$CLAUDE_NAME")" C-m
     fi
 done
 

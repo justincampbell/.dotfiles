@@ -1,0 +1,66 @@
+#!/bin/bash
+# refocus's `run` command: runs a run item's command in a tmux popup on the
+# most recently active client (interactive commands like `aws sso login` work), then tells
+# refocus how it went. With an asker, the result is the item's answer; with none,
+# success closes the item and failure puts it back with the exit status in next.
+# Usage: refocus-run              (reads REFOCUS_ITEM_* from refocus)
+#        refocus-run --in-popup   (internal; same env)
+
+set -euo pipefail
+export PATH="$(cd "$(dirname "$0")" && pwd):$HOME/.dotfiles/bin:$PATH"
+source "$(dirname "$0")/../shared.sh"
+
+if [ "${1:-}" = --in-popup ]; then
+    cd "${REFOCUS_ITEM_DIR:-$HOME}" 2>/dev/null || cd "$HOME"
+    out="${TMPDIR:-/tmp}/refocus-run-$REFOCUS_ITEM_ID.log"
+    status_file="${TMPDIR:-/tmp}/refocus-run-$REFOCUS_ITEM_ID.status"
+    rm -f "$out" "$status_file"
+    printf '\033[1m$ %s\033[0m\n  in %s\n\n' "$REFOCUS_ITEM_COMMAND" "$PWD"
+    # script keeps a real tty for interactive commands while it records the output
+    STATUS_FILE="$status_file" script -q "$out" bash -lc '(eval "$REFOCUS_ITEM_COMMAND"); echo $? > "$STATUS_FILE"' || true
+    status=$(cat "$status_file" 2>/dev/null || echo 1)
+    tail_text=$(sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r//g; s/\^D//g' "$out" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -15)
+
+    if [ -n "${REFOCUS_ITEM_FROM:-}" ]; then
+        printf 'ran: exit %s\n\n%s\n' "$status" "$tail_text" | "$REFOCUS_BIN" answer "$REFOCUS_ITEM_ID" --stdin > /dev/null || true
+    elif [ "$status" = 0 ]; then
+        "$REFOCUS_BIN" next "$REFOCUS_ITEM_ID" "ran OK $(date '+%H:%M')" > /dev/null || true
+        "$REFOCUS_BIN" done "$REFOCUS_ITEM_ID" > /dev/null || true
+    else
+        "$REFOCUS_BIN" stop "$REFOCUS_ITEM_ID" > /dev/null || true
+        "$REFOCUS_BIN" next "$REFOCUS_ITEM_ID" "last run failed: exit $status" > /dev/null || true
+    fi
+    echo
+    read -r -n1 -p "exit $status. Any key closes this. "
+    exit 0
+fi
+
+log="${TMPDIR:-/tmp}/refocus-run.log"
+exec >> "$log" 2>&1
+echo "--- $(date '+%F %T') ${REFOCUS_ITEM_ID:-?} ${REFOCUS_ITEM_COMMAND:-}"
+[ -n "${REFOCUS_ITEM_COMMAND:-}" ] || { echo "the item has no command" >&2; exit 1; }
+REFOCUS_BIN=$(command -v refocus) || { echo "refocus not on PATH" >&2; exit 1; }
+export REFOCUS_BIN
+
+client_line=$(tmux list-clients -F '#{client_activity} #{client_name} #{client_pid}' | sort -rn | head -1)
+[ -n "$client_line" ] || { echo "no tmux client attached" >&2; exit 1; }
+read -r _ client client_pid <<< "$client_line"
+
+# Bring the Mac app hosting that client to the front: first .app up its process tree
+pid="$client_pid"
+while [ -n "$pid" ] && [ "$pid" != 1 ]; do
+    comm=$(ps -o comm= -p "$pid")
+    if [[ "$comm" == *.app/* ]]; then
+        open -a "${comm%%.app/*}.app"
+        break
+    fi
+    pid=$(ps -o ppid= -p "$pid" | tr -d ' ')
+done
+
+popup_flags=(-c "$client" -E -w 80% -h 60% -T " run: ${REFOCUS_ITEM_TITLE:0:60} ")
+add_popup_theme
+env_flags=()
+for v in REFOCUS_ITEM_ID REFOCUS_ITEM_TITLE REFOCUS_ITEM_COMMAND REFOCUS_ITEM_DIR REFOCUS_ITEM_FROM REFOCUS_BIN; do
+    env_flags+=(-e "$v=${!v:-}")
+done
+tmux display-popup "${popup_flags[@]}" "${env_flags[@]}" "$(printf '%q ' "$0" --in-popup)"

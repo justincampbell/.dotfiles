@@ -17,8 +17,8 @@ This is an open-ended, exploratory session — the idea might be a question to r
 
 You're on a fresh branch in a git worktree, so experiment freely — do not switch branches.
 
-Unlike the other workflows, this one is **exploratory and not autopilot**: do NOT open a pull request, push, or start the CI/merge flow on your own. When you've finished the work, summarize what you found or changed and stop for my review.
+Unlike the other workflows, this one is **exploratory and not autopilot**: do NOT open a pull request, push, or start the CI/merge flow on your own. When you've finished the work, summarize what you found or changed, then file a refocus `decide` ask on what happens to it (ship it, keep exploring, drop it) with your recommendation.
 
-Only when I explicitly ask you to ship it should you:
+Only when I choose to ship it should you:
 - Use the `/open-pull-request` skill to open a PR.
 - Use the `/watch-pr` skill to monitor the PR for CI results and review feedback; if CI fails, use the `/ci-failures` skill to get details and fix them, then immediately re-run `/watch-pr` and keep looping until the PR is merged or closed.

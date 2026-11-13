@@ -57,6 +57,9 @@ workflow_yml="$target_dir/.workflow.yml"
 is_worktree=false
 [ -f "$target_dir/.git" ] && is_worktree=true
 
+claude_name="$session_name"
+[ "$is_worktree" = false ] && claude_name=$(claude_session_name "$target_dir" "$session_name" "$session_name")
+
 # Create session
 tmux new-session -d -s "$session_name" -c "$target_dir"
 sleep 0.1
@@ -99,7 +102,7 @@ for ((i=0; i<yaml_count; i++)); do
 
     if [ -n "$command" ] && [ "$command" != "null" ] && [ "$command" != '""' ]; then
         sleep 0.3
-        tmux send-keys -t "$window_target" "$command" C-m
+        tmux send-keys -t "$window_target" "$(with_claude_name "$command" "$claude_name")" C-m
     fi
 done
 

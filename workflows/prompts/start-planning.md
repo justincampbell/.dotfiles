@@ -25,6 +25,10 @@ After creating/updating the README:
 2. **Linked resources**: Extract any Google Docs, Figma, Loom, or other URLs from the Shortcut description and note them in the Resources section.
 3. **Related epics**: For an epic, check if sibling epics under the same objective provide useful context.
 
+## Workers
+
+Sessions you launch with `start-workflow` from this window name you as their planning session, so their decisions and reviews come to you by `SendMessage` instead of refocus. Answer a decision yourself when the plan already settles it; otherwise file it as a refocus ask with what you know added. Relay my answer by `SendMessage` while `ListAgents` shows the worker, else `resume-workflow-session -t <its tmux session> "<answer>"`. For a review, add what you know to its brief and queue it with `review-station --queue --author --brief <brief> <PR URL>` (plus `--server` when user-facing); my verdict resumes the worker directly, so that answer needs nothing from you.
+
 ## Shortcut writes
 
-Do not post comments or otherwise write to Shortcut (story/epic/objective comments, description edits, state changes, owner changes, etc.) without explicit confirmation. Read-only operations are fine; for anything that would be visible to others, propose the change and wait for approval.
+Do not post comments or otherwise write to Shortcut (story/epic/objective comments, description edits, state changes, owner changes, etc.) without explicit confirmation. Read-only operations are fine; for anything that would be visible to others, file a refocus `send` ask with the exact change and wait for my answer.

@@ -140,6 +140,33 @@ wake_state_dir() {
     echo "$wake_state_root/$(basename "$dir")-$(printf '%s' "$dir" | shasum | cut -c1-8)"
 }
 
+# Print Claude's --name for a key: remembered, else asked once when there's a tty, else the suggestion.
+# Usage: claude_session_name <key> <suggestion> [label]
+claude_session_name() {
+    local key="$1" suggestion="$2" label="${3:-$1}" name
+    name=$(awk -F'\t' -v k="$key" '$1 == k { print $2 }' "$claude_session_names_file" 2>/dev/null | tail -1)
+    if [ -z "$name" ] && [ -t 0 ]; then
+        read -r -p "Claude session name for $label [$suggestion]: " name || true
+        name="${name:-$suggestion}"
+        mkdir -p "$(dirname "$claude_session_names_file")"
+        printf '%s\t%s\n' "$key" "$name" >> "$claude_session_names_file"
+    fi
+    echo "${name:-$suggestion}"
+}
+
+# Add --name to a window command that launches Claude; other commands pass through.
+# Goes before a trailing `--`, which variadic flags need to stop swallowing arguments.
+with_claude_name() {
+    local cmd="$1" name="$2" flag
+    [[ "$cmd" =~ ^(claude|\$WORKFLOW_AI_CLI|\$\{WORKFLOW_AI_CLI[^}]*\})([[:space:]]|$) ]] || { echo "$cmd"; return; }
+    flag="--name $(printf '%q' "$name")"
+    if [[ "$cmd" == *" --" ]]; then
+        echo "${cmd% --} $flag --"
+    else
+        echo "$cmd $flag"
+    fi
+}
+
 # Print the name of the tmux session whose start directory is this path, if any.
 # Sessions get humanized names after launch, so a name derived from the directory
 # no longer finds them; matching by path reuses the session instead of adding a twin.
@@ -208,6 +235,33 @@ fail_on_trust_dialog() {
         return 1
     fi
     return 0
+}
+
+# The Claude name of the planning session launching this workflow: WORKFLOW_PLANNER,
+# else the planning window this command runs in (a planner's Bash tool inherits its pane).
+planning_session_for_launch() {
+    [ -n "${WORKFLOW_PLANNER:-}" ] && { echo "$WORKFLOW_PLANNER"; return; }
+    [ -n "${TMUX_PANE:-}" ] || return 0
+    local entity
+    entity=$(tmux show-options -wqv -t "$TMUX_PANE" @planning-entity 2>/dev/null)
+    [ -n "$entity" ] || return 0
+    awk -F'\t' -v k="$entity" '$1 == k { name = $2 } END { if (name != "") print name }' "$claude_session_names_file" 2>/dev/null
+}
+
+# Confirm Claude's --dangerously-load-development-channels warning, but only when the
+# refocus plugin is the sole channel it names.
+# Usage: accept_refocus_channel_warning <pane-or-window-target> [seconds]
+accept_refocus_channel_warning() {
+    local target="$1" secs="${2:-60}" i screen
+    for ((i=0; i<secs; i++)); do
+        sleep 1
+        screen=$(tmux capture-pane -p -t "$target" 2>/dev/null) || return 0
+        grep -q 'WARNING: Loading development channels' <<< "$screen" || continue
+        grep -qx ' *Channels: plugin:refocus@refocus *' <<< "$screen" || return 0
+        grep -q '❯ 1. I am using this for local development' <<< "$screen" || continue
+        tmux send-keys -t "$target" Enter
+        return 0
+    done
 }
 
 # Copy the base checkout's .workflow.yml into a worktree (it is gitignored and

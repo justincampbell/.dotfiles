@@ -210,6 +210,10 @@ if [ "$has_prompt" = true ]; then
             cat "$WORKFLOW_BRIEF"
             echo
         fi
+        planner=$(planning_session_for_launch)
+        if [ -n "$planner" ]; then
+            printf '\n# Planning session\n\nThe planning session `%s` launched this one: decisions and reviews for me go through it (see the planning-session rule above).\n' "$planner"
+        fi
     } | {
         # Replace argument template variables ({{arg1}}, {{arg2}}, etc.)
         if [ $# -gt 0 ]; then
@@ -250,6 +254,11 @@ if [ -n "$windows_yaml" ]; then
     fi
     existing_for_dir=$(session_for_path "$target_dir")
     [ -n "$existing_for_dir" ] && session_name="$existing_for_dir"
+
+    # refocus routes asks and ideas by Claude's --name; the branch outlives rename-tmux-session
+    claude_name="$session_name"
+    [ "$is_worktree" = true ] && claude_name=$(git -C "$target_dir" branch --show-current 2>/dev/null)
+    ai_cli=$(with_claude_name "$ai_cli" "${claude_name:-$session_name}")
 
     # Check if session already exists
     if tmux has-session -t "=$session_name" 2>/dev/null; then

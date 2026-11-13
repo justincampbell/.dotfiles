@@ -98,8 +98,7 @@ if [ -z "$TMUX" ]; then # Only do any of this if we're not inside a tmux session
       tmux attach
     fi
   else
-    # If there are no tmux sessions, start one.
-    tmux
+    tmux new-session -s Inbox
   fi
 fi
 

@@ -299,7 +299,7 @@ show_workflow_menu() {
 
         menu_items+=("$display_name")
         menu_items+=("$key")
-        menu_items+=("run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh session:$launch_name'")
+        menu_items+=("display-popup -E -w 80 -h 10 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh session:$launch_name'")
         rows=$(( rows + 1 ))
     done
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Bring the day up after a reboot: the Refocus queue, a planning window for every
+# Bring the day up after a reboot: the refocus queue in the Inbox session, a planning window for every
 # remembered epic/objective still open in Shortcut, the sessions that were parked in
 # wait-for-wake, and whatever work/morning.sh adds. Idempotent: anything already running is left alone. Never switches the client.
 # Usage: morning [--dry-run]
@@ -35,16 +35,16 @@ run() {
 workspace="${WORKFLOW_SHORTCUT_WORKSPACE:-}"
 
 ensure_refocus() {
-    say "Refocus"
-    if ! tmux has-session -t "=Refocus" 2>/dev/null; then
-        run tmux new-session -d -s Refocus -n refocus "refocus --watch"
+    say "Inbox"
+    if ! tmux has-session -t "=Inbox" 2>/dev/null; then
+        run tmux new-session -d -s Inbox -n refocus "refocus --watch"
         return
     fi
-    if tmux list-panes -s -t "=Refocus" -F '#{pane_current_command}' | grep -qx refocus; then
+    if tmux list-panes -s -t "=Inbox" -F '#{pane_current_command}' | grep -qx refocus; then
         note "already watching"
         return
     fi
-    run tmux new-window -d -t "=Refocus:" -n refocus "refocus --watch"
+    run tmux new-window -d -t "=Inbox:" -n refocus "refocus --watch"
 }
 
 entity_open() {

@@ -30,6 +30,7 @@
 - Symlinks created by install script
 - Git config automation in install script
 - `WORKFLOW_BRIEF=<file>` appends a launcher's brief (what to build, what is decided, where results go) to any workflow prompt
+- A workflow launched from a planning window (or with `WORKFLOW_PLANNER=<claude name>`) gets a "Planning session" section, and `_system.md` routes its decisions and reviews to that session by `SendMessage` instead of refocus
 - Scripts that run for hours or days (`wait-for-wake`) wrap their body in `{ ... }`: bash reads a running script from disk, so an edit would corrupt copies already running
 
 ## Notes
