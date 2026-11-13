@@ -13,7 +13,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-export PATH="$SCRIPT_DIR:$HOME/.dotfiles/bin:/opt/homebrew/bin:$PATH"
+export PATH="$SCRIPT_DIR:$HOME/.dotfiles/work/bin:$HOME/.dotfiles/bin:/opt/homebrew/bin:$PATH"
 TAB=$'\t'
 
 apply=false

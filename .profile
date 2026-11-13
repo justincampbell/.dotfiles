@@ -24,6 +24,7 @@ export WORKFLOW_BRANCH_PREFIX="sc-new-story-"
 
 export PATH=$HOME/.dotfiles/bin:$PATH # Dotfiles
 export PATH=$HOME/.dotfiles/workflows/tasks:$PATH # Workflow tasks
+export PATH=$HOME/.dotfiles/work/bin:$PATH # Employer-only tasks (gitignored)
 export PATH=$HOME/.local/bin:$PATH # uvx
 export PATH=$HOME/.opencode/bin:$PATH # opencode
 export PATH=/usr/local/bin:/usr/local/sbin:/opt/homebrew/bin:/opt/homebrew/sbin:$PATH # Homebrew

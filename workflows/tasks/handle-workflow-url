@@ -28,7 +28,7 @@ WORKFLOW_MODELS=(haiku sonnet opus fable)
 model_menu() {
     local workflow="$1" url="$2" pinned pinned_idx=-1 start i model name env_prefix item menu
 
-    pinned=$(parse_frontmatter "$SCRIPT_DIR/../prompts/${workflow}.md" "model" 2>/dev/null || true)
+    pinned=$(parse_frontmatter "$(workflow_prompt_file "$workflow")" "model" 2>/dev/null || true)
     for i in "${!WORKFLOW_MODELS[@]}"; do
         [[ -n "$pinned" && "$pinned" == *"${WORKFLOW_MODELS[$i]}"* ]] && pinned_idx=$i
     done

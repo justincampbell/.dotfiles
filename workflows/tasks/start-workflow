@@ -37,7 +37,7 @@ if [ -z "$workflow_name" ]; then
 fi
 
 # Get the prompt file
-prompt_file="$(dirname "$0")/../prompts/${workflow_name}.md"
+prompt_file=$(workflow_prompt_file "$workflow_name")
 
 if [ ! -f "$prompt_file" ]; then
     echo "Error: Workflow prompt not found: $prompt_file" >&2

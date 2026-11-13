@@ -4,6 +4,8 @@
 # Displays tmux menu for AI-optimized development workflows
 
 WORKFLOWS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$WORKFLOWS_DIR/shared.sh"
+[ -f "$work_dir/menu.sh" ] && source "$work_dir/menu.sh"
 
 # Convert workflow filename to display name
 # e.g., "review-github-pr" -> "Review GitHub PR"
@@ -214,6 +216,8 @@ show_workflow_menu() {
     menu_items+=("$edkey")
     menu_items+=("run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh edit-project'")
 
+    declare -F work_menu_items > /dev/null && work_menu_items
+
     # Separator before projects
     menu_items+=("")
     menu_items+=("")
@@ -350,7 +354,8 @@ launch_workflow() {
     local workflow_name="$1"
 
     # Check if workflow needs arguments by looking for {{arg in the prompt file
-    local prompt_file="$WORKFLOWS_DIR/prompts/${workflow_name}.md"
+    local prompt_file
+    prompt_file=$(workflow_prompt_file "$workflow_name")
 
     if grep -q '{{arg' "$prompt_file" 2>/dev/null; then
         # Workflow uses template variables, prompt for arguments
@@ -462,6 +467,9 @@ case "${1:-menu}" in
     planning)
         tmux display-popup -E -w 80% -h 80% \
             "bash $WORKFLOWS_DIR/tasks/planning-picker"
+        ;;
+    work:*)
+        declare -F work_menu_handle > /dev/null && work_menu_handle "${1#work:}"
         ;;
     clone-repo)
         tmux command-prompt -p "GitHub URL or org/repo:" \

@@ -1,6 +1,17 @@
 #!/bin/bash
 # Shared utilities for workflow tasks
 
+# Employer-only scripts, prompts, and menu entries live in the gitignored work/ dir
+work_dir="$HOME/.dotfiles/work"
+case ":$PATH:" in *":$work_dir/bin:"*) ;; *) [ -d "$work_dir/bin" ] && PATH="$work_dir/bin:$PATH" ;; esac
+
+workflow_prompt_file() {
+    local f
+    f="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/prompts/$1.md"
+    [ -f "$f" ] || [ ! -f "$work_dir/prompts/$1.md" ] || f="$work_dir/prompts/$1.md"
+    echo "$f"
+}
+
 # Convert any string to a valid git branch name
 # Lowercases, replaces non-alphanumeric chars with hyphens, truncates to 60 chars
 slugify_branch_name() {
