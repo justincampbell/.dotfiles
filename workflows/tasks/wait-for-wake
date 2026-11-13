@@ -30,8 +30,7 @@ Add with --wake:
   until:COMMAND     COMMAND exits 0 (checked each minute)
 
 --restore re-parks from the saved spec (after a reboot) and asks gh-watch for what
-changed while nothing was watching. Three wakes within an hour stop auto-resume and
-file a refocus item instead.
+changed while nothing was watching.
 EOF
     exit 1
 }
@@ -101,7 +100,7 @@ cleanup_children() {
 trap cleanup_children EXIT
 trap 'exit 130' INT TERM
 
-read -r pr pr_state pr_url < <(cd "$dir" && gh pr view --json number,state,url -q '"\(.number) \(.state) \(.url)"' 2>/dev/null)
+read -r pr pr_state < <(cd "$dir" && gh pr view --json number,state -q '"\(.number) \(.state)"' 2>/dev/null)
 # A closed or merged PR fires again the moment it is watched, so once a wake has reported it, re-parks leave it alone
 pr_note=""
 if [ -n "${pr:-}" ] && [ "$pr_state" != OPEN ] && [ "$(cat "$sd/pr-ended" 2>/dev/null)" = "$pr $pr_state" ]; then
@@ -242,17 +241,6 @@ if [ "${merged:-false}" = true ] && [ "$manual" = false ]; then
 fi
 
 [ -n "${pr_ended:-}" ] && echo "$pr $pr_ended" > "$sd/pr-ended"
-
-if [ "$manual" = false ]; then
-    date +%s >> "$sd/history"
-    recent=$(awk -v cut="$(( $(date +%s) - 3600 ))" '$1 >= cut' "$sd/history" | wc -l | tr -d ' ')
-    if [ "$recent" -ge 3 ]; then
-        printf '\nWoke %s times in the last hour; not resuming on my own. Enter resumes.\n%s' "$recent" "$reasons"
-        refocus add "$(tmux display-message -p -t "$pane" '#{session_name}') keeps waking (${recent}x in an hour)" \
-            --url "${pr_url:-file://$dir}" --from "${name:-wait-for-wake}" --next "Look at the ai pane; Enter there resumes Claude" > /dev/null 2>&1 || true
-        read -r _
-    fi
-fi
 
 rm -f "$sd/spec"
 message=""
