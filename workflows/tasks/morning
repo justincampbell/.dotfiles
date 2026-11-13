@@ -1,0 +1,113 @@
+#!/bin/bash
+# Bring the day up after a reboot: the Refocus queue, a planning window for every
+# remembered epic/objective still open in Shortcut, the sessions that were parked in
+# wait-for-wake, and whatever work/morning.sh adds. Idempotent: anything already running is left alone. Never switches the client.
+# Usage: morning [--dry-run]
+
+set -euo pipefail
+
+export PATH="$HOME/.dotfiles/bin:$HOME/.dotfiles/workflows/tasks:$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+[ -f "$HOME/.profile.local" ] && source "$HOME/.profile.local"
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+source "$SCRIPT_DIR/../shared.sh"
+
+dry_run=false
+case "${1:-}" in
+    --dry-run) dry_run=true ;;
+    "") ;;
+    *) sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac
+
+skipped=()
+
+say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
+note() { printf '    %s\n' "$*"; }
+run() {
+    if [ "$dry_run" = true ]; then
+        note "would run: $*"
+    else
+        "$@"
+    fi
+}
+
+[ -f "$work_dir/morning.sh" ] && source "$work_dir/morning.sh"
+workspace="${WORKFLOW_SHORTCUT_WORKSPACE:-}"
+
+ensure_refocus() {
+    say "Refocus"
+    if ! tmux has-session -t "=Refocus" 2>/dev/null; then
+        run tmux new-session -d -s Refocus -n refocus "refocus --watch"
+        return
+    fi
+    if tmux list-panes -s -t "=Refocus" -F '#{pane_current_command}' | grep -qx refocus; then
+        note "already watching"
+        return
+    fi
+    run tmux new-window -d -t "=Refocus:" -n refocus "refocus --watch"
+}
+
+entity_open() {
+    local type="$1" id="$2" path json
+    [ "$type" = epic ] && path="/epics/$id" || path="/milestones/$id"
+    json=$(short api "$path" 2>/dev/null) || return 0
+    [ "$(jq -r '(.archived or .completed) | not' <<< "$json")" != false ]
+}
+
+start_planning_windows() {
+    say "Planning"
+    [ -n "$workspace" ] || { note "WORKFLOW_SHORTCUT_WORKSPACE is unset, skipping"; return; }
+    local key type id name
+    while IFS=$'\t' read -r key name; do
+        [[ "$key" =~ ^(epic|objective)-([0-9]+)$ ]] || continue
+        type="${BASH_REMATCH[1]}"
+        id="${BASH_REMATCH[2]}"
+        if ! entity_open "$type" "$id"; then
+            note "$name: done in Shortcut, skipping (drop $key from $claude_session_names_file to stop checking)"
+            continue
+        fi
+        note "$name"
+        run start-planning --detached "https://app.shortcut.com/$workspace/$type/$id" \
+            || skipped+=("planning $name: start-planning failed")
+    done < <(awk -F'\t' '{ last[$1] = $2; if (!seen[$1]++) order[++n] = $1 } END { for (i = 1; i <= n; i++) print order[i] "\t" last[order[i]] }' "$claude_session_names_file" 2>/dev/null)
+}
+
+# Sessions that were parked in wait-for-wake when the machine went down: same name,
+# an ai window parked again, and gh-watch reports what changed in between
+restore_parked_sessions() {
+    say "Parked sessions"
+    local spec dir session
+    for spec in "$wake_state_root"/*/spec; do
+        [ -f "$spec" ] || continue
+        dir=$(jq -r .dir "$spec")
+        session=$(jq -r .session "$spec")
+        if [ ! -d "$dir" ]; then
+            run rm -rf "$(dirname "$spec")"
+            continue
+        fi
+        if [ -n "$(session_for_path "$dir")" ]; then
+            note "$session: already open"
+            continue
+        fi
+        note "$session"
+        [ "$dry_run" = true ] && continue
+        tmux new-session -d -s "$session" -n ai -c "$dir"
+        local workflow; workflow=$(jq -r '.workflow // empty' "$spec")
+        [ -n "$workflow" ] && tmux set-option -t "=$session:" @workflow "$workflow"
+        tmux set-option -w -t "=$session:ai" @resume_cli "$(jq -r .resume_cli "$spec")"
+        tmux send-keys -t "=$session:ai" "$(printf '%q' "$SCRIPT_DIR/wait-for-wake") --restore" C-m
+    done
+}
+
+[ "$dry_run" = true ] && say "Dry run: nothing will be started"
+declare -F morning_before > /dev/null && morning_before
+ensure_refocus
+start_planning_windows
+restore_parked_sessions
+declare -F morning_after > /dev/null && morning_after
+
+if [ ${#skipped[@]} -gt 0 ]; then
+    say "Needs you"
+    for s in "${skipped[@]}"; do note "$s"; done
+fi
+say "Done"

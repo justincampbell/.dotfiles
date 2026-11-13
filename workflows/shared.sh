@@ -118,6 +118,16 @@ ensure_planning_session() {
     echo "$session_name"
 }
 
+claude_session_names_file="${XDG_STATE_HOME:-$HOME/.local/state}/workflows/claude-session-names"
+wake_state_root="${XDG_STATE_HOME:-$HOME/.local/state}/workflows/wake"
+
+# wait-for-wake's state for a worktree: spec, inbox/, history, event logs
+wake_state_dir() {
+    local dir
+    dir=$(cd "$1" && pwd -P) || return 1
+    echo "$wake_state_root/$(basename "$dir")-$(printf '%s' "$dir" | shasum | cut -c1-8)"
+}
+
 # Print the name of the tmux session whose start directory is this path, if any.
 # Sessions get humanized names after launch, so a name derived from the directory
 # no longer finds them; matching by path reuses the session instead of adding a twin.

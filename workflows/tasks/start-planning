@@ -1,6 +1,6 @@
 #!/bin/bash
 # Start a planning session for a Shortcut epic or objective
-# Usage: start-planning <shortcut-epic-or-objective-url>
+# Usage: start-planning [--detached] <shortcut-epic-or-objective-url>
 
 set -euo pipefail
 
@@ -14,10 +14,12 @@ export PATH="$HOME/.dotfiles/bin:$HOME/.dotfiles/workflows/tasks:$HOME/.local/bi
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$SCRIPT_DIR/../shared.sh"
 
+detached=false
+[ "${1:-}" = "--detached" ] && { detached=true; shift; }
 url="${1:-}"
 
 if [ -z "$url" ]; then
-    echo "Usage: $0 <shortcut-epic-or-objective-url>" >&2
+    echo "Usage: $0 [--detached] <shortcut-epic-or-objective-url>" >&2
     exit 1
 fi
 
@@ -116,8 +118,8 @@ existing_window=$(tmux list-windows -t "$session_name" -F '#{window_index}:#{@pl
     | grep ":${entity_key}$" | cut -d: -f1 || true)
 
 if [ -n "$existing_window" ]; then
-    echo "Window for $entity_key already exists, switching to it..." >&2
-    tmux select-window -t "$session_name:$existing_window"
+    echo "Window for $entity_key already exists" >&2
+    [ "$detached" = true ] || tmux select-window -t "$session_name:$existing_window"
 else
     # Create new window for this entity
     claude_name=$(planning_session_name "$entity_key" "$window_name")
@@ -136,8 +138,9 @@ else
     tmux send-keys -t "$window_target" "$ai_cli \"\$(cat .workflow-prompt)\"" C-m
 fi
 
-# Switch to the planning session
-if [ -n "${TMUX:-}" ]; then
+if [ "$detached" = true ]; then
+    :
+elif [ -n "${TMUX:-}" ]; then
     tmux switch-client -t "$session_name"
 else
     tmux attach-session -t "$session_name"

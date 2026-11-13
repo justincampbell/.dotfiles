@@ -636,15 +636,21 @@ case "${1:-menu}" in
             "cd '$safe_path' && bash $WORKFLOWS_DIR/tasks/start-worktree '$safe_desc'"
         ;;
     cleanup)
-        # Clean up the current worktree (removes worktree + kills its session).
-        # Falls back to killing the current session if it isn't a worktree.
-        # Runs in a new window so cleanup-git-worktree has a real pane/$TMUX_PANE.
+        # Kill the session up front (detach-on-destroy off lands the client on
+        # tmux's own pick), then remove its worktree, if it is one, in the background.
         pane_path=$(tmux display-message -p "#{pane_current_path}")
         session_name=$(tmux display-message -p "#{session_name}")
-        safe_path="${pane_path//\'/\'\\\'\'}"
-        safe_session="${session_name//\'/\'\\\'\'}"
-        tmux new-window -n cleanup \
-            "bash $WORKFLOWS_DIR/tasks/cleanup-git-worktree '$safe_path' || tmux kill-session -t '=$safe_session'"
+        worktree=$(git -C "$pane_path" rev-parse --show-toplevel 2>/dev/null || true)
+        [ -n "$worktree" ] && [ -f "$worktree/.git" ] || worktree=""
+
+        # The last session going would detach the client instead.
+        [ "$(tmux list-sessions | wc -l)" -gt 1 ] || tmux new-session -d -s main
+        tmux kill-session -t "=$session_name"
+
+        [ -n "$worktree" ] || exit 0
+        trap '' HUP
+        env -u TMUX_PANE bash "$WORKFLOWS_DIR/tasks/cleanup-git-worktree" "$worktree" \
+            > "$HOME/.cache/cleanup-$(basename "$worktree").log" 2>&1 < /dev/null &
         ;;
     park)
         # Stop the dev server in the current worktree, keep its Claude session.

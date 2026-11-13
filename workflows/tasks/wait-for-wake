@@ -1,0 +1,266 @@
+#!/bin/bash
+# Parks a workflow session in its ai pane until something it waits on happens, then
+# resumes its Claude (`@resume_cli`) with a message saying what. A merged PR on a
+# clean worktree cleans the worktree up instead. Enter resumes by hand.
+# Run by end-workflow-session; `morning` re-parks sessions after a reboot (--restore).
+# Usage: wait-for-wake [--status TEXT] [--wake CRITERION]... [--restore]
+
+# The whole script is one brace group: bash parses it before running, so editing this
+# file can't corrupt the parked panes already running it (they sit here for days).
+{
+set -uo pipefail
+
+usage() {
+    cat >&2 <<'EOF'
+Usage: wait-for-wake [--status TEXT] [--wake CRITERION]... [--restore]
+
+Blocks in this pane until a criterion fires, then resumes the session's Claude.
+
+Always on:
+  inbox             resume-workflow-session messages (review-station verdicts arrive this way)
+  merged closed conflict ci-failed review comment
+                    the branch's PR; review and comment ignore your own login and
+                    WAKE_IGNORE_AUTHORS (default: shortcut-integration github-actions)
+  refocus           my answer to a refocus ask this session filed
+Add with --wake:
+  ci-passed ready draft auto-merge-disabled merge-queue-removed new-commit
+                    more PR events
+  file:PATH         PATH appears or changes
+  after:DURATION    a timer: 45m, 2h, 1d
+  until:COMMAND     COMMAND exits 0 (checked each minute)
+
+--restore re-parks from the saved spec (after a reboot) and asks gh-watch for what
+changed while nothing was watching. Three wakes within an hour stop auto-resume and
+file a refocus item instead.
+EOF
+    exit 1
+}
+
+export PATH="$HOME/.dotfiles/workflows/tasks:$HOME/.dotfiles/bin:$HOME/.local/bin:/opt/homebrew/bin:$PATH"
+
+status=""
+restore=false
+extra=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --status) status="${2:-}"; shift 2 ;;
+        --wake) [ -n "${2:-}" ] || usage; extra+=("$2"); shift 2 ;;
+        --restore) restore=true; shift ;;
+        *) usage ;;
+    esac
+done
+
+pane="${TMUX_PANE:-}"
+[ -n "$pane" ] || { echo "wait-for-wake runs inside the session's ai pane" >&2; exit 1; }
+source "$(dirname "$0")/../shared.sh"
+dir=$(pwd -P)
+sd=$(wake_state_dir "$dir")
+mkdir -p "$sd/inbox"
+
+if [ "$restore" = true ] && [ -f "$sd/spec" ]; then
+    status=$(jq -r '.status' "$sd/spec")
+    extra=()
+    while IFS= read -r c; do [ -n "$c" ] && extra+=("$c"); done < <(jq -r '.wake[]' "$sd/spec")
+fi
+
+resume_cli=$(tmux show-options -wqv -t "$pane" @resume_cli)
+[ -n "$resume_cli" ] || resume_cli=$(jq -r '.resume_cli // empty' "$sd/spec" 2>/dev/null)
+[ -n "$resume_cli" ] || { echo "No @resume_cli on this window; nothing to resume" >&2; exit 1; }
+tmux set-option -w -t "$pane" @resume_cli "$resume_cli"
+
+name=$(sed -nE "s/.*--name '?([^' ]+)'?.*/\1/p" <<< "$resume_cli")
+[ -n "$name" ] || name=$(git -C "$dir" branch --show-current 2>/dev/null)
+
+jq -n --arg dir "$dir" --arg session "$(tmux display-message -p -t "$pane" '#{session_name}')" \
+    --arg workflow "$(tmux show-options -qv -t "$pane" @workflow)" --arg resume_cli "$resume_cli" \
+    --arg status "$status" --args '{dir: $dir, session: $session, workflow: $workflow,
+        resume_cli: $resume_cli, status: $status, wake: $ARGS.positional}' "${extra[@]+"${extra[@]}"}" > "$sd/spec"
+
+pr_events="merged closed conflict ci-failed review comment"
+deadline=""
+files=()
+untils=()
+for c in "${extra[@]+"${extra[@]}"}"; do
+    case "$c" in
+        ci-passed|ready|draft|auto-merge-disabled|merge-queue-removed|new-commit) pr_events="$pr_events $c" ;;
+        file:*) files+=("${c#file:}") ;;
+        after:*)
+            d="${c#after:}"; n="${d%[mhd]}"
+            case "$d" in *m) s=60 ;; *h) s=3600 ;; *d) s=86400 ;; *) echo "bad duration: $d" >&2; exit 1 ;; esac
+            deadline=$(( $(date +%s) + n * s )) ;;
+        until:*) untils+=("${c#until:}") ;;
+        *) echo "unknown criterion: $c" >&2; usage ;;
+    esac
+done
+
+children=()
+cleanup_children() {
+    for p in "${children[@]+"${children[@]}"}"; do kill "$p" 2>/dev/null; done
+    tmux set-option -wu -t "$pane" @wake_pid 2>/dev/null
+}
+trap cleanup_children EXIT
+trap 'exit 130' INT TERM
+
+read -r pr pr_state pr_url < <(cd "$dir" && gh pr view --json number,state,url -q '"\(.number) \(.state) \(.url)"' 2>/dev/null)
+# A closed or merged PR fires again the moment it is watched, so once a wake has reported it, re-parks leave it alone
+pr_note=""
+if [ -n "${pr:-}" ] && [ "$pr_state" != OPEN ] && [ "$(cat "$sd/pr-ended" 2>/dev/null)" = "$pr $pr_state" ]; then
+    pr_note="PR #$pr is $(tr '[:upper:]' '[:lower:]' <<< "$pr_state") and already reported; not watching it"
+    pr=""
+fi
+if [ -n "${pr:-}" ]; then
+    : > "$sd/pr.jsonl"
+    resume_flag=()
+    [ "$restore" = true ] && resume_flag=(--resume)
+    (cd "$dir" && exec gh watch pr "$pr" "${resume_flag[@]+"${resume_flag[@]}"}") >> "$sd/pr.jsonl" 2> "$sd/pr.err" &
+    children+=($!)
+fi
+if command -v refocus > /dev/null && [ -n "$name" ]; then
+    : > "$sd/refocus.jsonl"
+    refocus monitor --from "$name" --name "$name" --json >> "$sd/refocus.jsonl" 2> /dev/null &
+    children+=($!)
+fi
+tmux set-option -w -t "$pane" @wake_pid "$$"
+
+me=$(gh api user -q .login 2>/dev/null || true)
+ignore=" $me ${WAKE_IGNORE_AUTHORS:-shortcut-integration github-actions} "
+
+# One gh-watch JSON line -> "criterion<TAB>summary" when it is a wake reason
+pr_reason() {
+    jq -r --arg ignore "$ignore" '
+        def by_other: (.details.author // "") as $a | ($ignore | contains(" " + $a + " ") | not);
+        if .event == "initial-state" then
+            if .details.status == "merged" then ["merged", .summary]
+            elif .details.status == "closed" then ["closed", .summary]
+            elif .details.mergeable == "CONFLICTING" then ["conflict", "PR #\(.details.number) has merge conflicts"]
+            else empty end
+        elif .event == "pr-merged" then ["merged", .summary]
+        elif .event == "pr-closed" then ["closed", .summary]
+        elif .event == "merge-conflict-changed" and .details.new == "CONFLICTING" then ["conflict", .summary]
+        elif .event == "ci-failed" then ["ci-failed", .summary]
+        elif .event == "ci-passed" then ["ci-passed", .summary]
+        elif .event == "review-submitted" and by_other then ["review", .summary]
+        elif .event == "comment-added" and by_other then ["comment", "\(.summary) \(.details.url // "")"]
+        elif .event == "ready-for-review" then ["ready", .summary]
+        elif .event == "converted-to-draft" then ["draft", .summary]
+        elif .event == "auto-merge-disabled" then ["auto-merge-disabled", .summary]
+        elif .event == "merge-queue-removed" then ["merge-queue-removed", .summary]
+        elif .event == "new-commit" then ["new-commit", .summary]
+        else empty end | @tsv' 2>/dev/null
+}
+
+file_stamp() { stat -f '%m' "$1" 2>/dev/null || echo none; }
+stamps=()
+for f in "${files[@]+"${files[@]}"}"; do stamps+=("$(file_stamp "$f")"); done
+
+reasons=""
+manual=false
+add_reason() { reasons="${reasons}- $1"$'\n'; }
+
+pr_seen=0
+refocus_seen=0
+last_until=0
+first_hit=0
+settle="${WAKE_SETTLE:-20}"
+
+clear
+printf '\033[1mParked %s\033[0m  %s\n' "$(date '+%a %H:%M')" "$status"
+printf 'Waking on: inbox %s%s%s\n' "${name:+refocus answers to $name, }" "${pr:+PR #$pr ($pr_events) }" "${extra[*]+${extra[*]}}"
+[ -n "$pr_note" ] && printf '%s\n' "$pr_note"
+printf 'Enter resumes Claude now; C-c leaves a shell.\n'
+
+while :; do
+    if [ -n "$pr" ]; then
+        total=$(wc -l < "$sd/pr.jsonl" | tr -d ' ')
+        if [ "$total" -gt "$pr_seen" ]; then
+            while IFS=$'\t' read -r crit summary; do
+                [ -n "$crit" ] || continue
+                case " $pr_events " in *" $crit "*) add_reason "$summary" ;; esac
+                [ "$crit" = merged ] && { merged=true; pr_ended=MERGED; }
+                [ "$crit" = closed ] && pr_ended=CLOSED
+            done < <(sed -n "$((pr_seen + 1)),${total}p" "$sd/pr.jsonl" | while IFS= read -r line; do pr_reason <<< "$line"; done)
+            pr_seen=$total
+        fi
+    fi
+    if [ -f "$sd/refocus.jsonl" ]; then
+        total=$(wc -l < "$sd/refocus.jsonl" | tr -d ' ')
+        if [ "$total" -gt "$refocus_seen" ]; then
+            while IFS= read -r r; do add_reason "$r"; done < <(sed -n "$((refocus_seen + 1)),${total}p" "$sd/refocus.jsonl" \
+                | grep '^{' | jq -r 'select(.event == "answered") | "Refocus answer on \(.item.id) \"\(.item.title)\": \(.item.answer.choice // "")\(if .item.answer.text then " " + .item.answer.text else "" end)"' 2>/dev/null)
+            refocus_seen=$total
+        fi
+    fi
+    for m in "$sd"/inbox/*; do
+        [ -f "$m" ] || continue
+        add_reason "$(cat "$m")"
+        rm -f "$m"
+        settle=0
+    done
+    i=0
+    for f in "${files[@]+"${files[@]}"}"; do
+        now_stamp=$(file_stamp "$f")
+        if [ "$now_stamp" != "${stamps[$i]}" ] && [ "$now_stamp" != none ]; then
+            add_reason "$f changed"
+            stamps[i]="$now_stamp"
+        fi
+        i=$((i + 1))
+    done
+    now=$(date +%s)
+    if [ -n "$deadline" ] && [ "$now" -ge "$deadline" ]; then
+        add_reason "the after: timer ran out"
+        deadline=""
+    fi
+    if [ ${#untils[@]} -gt 0 ] && [ $((now - last_until)) -ge 60 ]; then
+        last_until=$now
+        for u in "${untils[@]}"; do
+            (cd "$dir" && bash -c "$u") > /dev/null 2>&1 && add_reason "until: $u succeeded"
+        done
+    fi
+
+    if [ -n "$reasons" ] && [ "$first_hit" = 0 ]; then
+        first_hit=$now
+        printf '\n%s waking in %ss:\n%s' "$(date '+%H:%M')" "$settle" "$reasons"
+    fi
+    # Wait a moment after the first reason so a burst (review + comments) lands as one wake; an inbox message is already complete
+    [ "$first_hit" != 0 ] && [ $((now - first_hit)) -ge "$settle" ] && break
+
+    if read -rsn1 -t 2 key 2> /dev/null; then
+        [ -z "$key" ] && { manual=true; break; }
+    fi
+done
+
+cleanup_children
+trap - EXIT
+
+if [ "${merged:-false}" = true ] && [ "$manual" = false ]; then
+    if [ -z "$(git -C "$dir" status --porcelain 2>/dev/null)" ]; then
+        printf '\nPR #%s merged and the worktree is clean: cleaning up.\n' "$pr"
+        rm -rf "$sd"
+        exec cleanup-git-worktree "$dir"
+    fi
+    reasons="${reasons}- The PR merged but the worktree has uncommitted changes, so it was not cleaned up. Decide what to keep, then run cleanup-git-worktree."$'\n'
+fi
+
+[ -n "${pr_ended:-}" ] && echo "$pr $pr_ended" > "$sd/pr-ended"
+
+if [ "$manual" = false ]; then
+    date +%s >> "$sd/history"
+    recent=$(awk -v cut="$(( $(date +%s) - 3600 ))" '$1 >= cut' "$sd/history" | wc -l | tr -d ' ')
+    if [ "$recent" -ge 3 ]; then
+        printf '\nWoke %s times in the last hour; not resuming on my own. Enter resumes.\n%s' "$recent" "$reasons"
+        refocus add "$(tmux display-message -p -t "$pane" '#{session_name}') keeps waking (${recent}x in an hour)" \
+            --url "${pr_url:-file://$dir}" --from "${name:-wait-for-wake}" --next "Look at the ai pane; Enter there resumes Claude" > /dev/null 2>&1 || true
+        read -r _
+    fi
+fi
+
+rm -f "$sd/spec"
+message=""
+if [ -n "$reasons" ]; then
+    message="Woken from end-workflow-session's park by:"$'\n'"$reasons"$'\n'"Check the current state and act per your workflow; when it only waits again, park with end-workflow-session."
+fi
+cmd="$resume_cli"
+[ -n "$message" ] && cmd="$cmd -- $(printf '%q' "$message")"
+tmux set-option -wu -t "$pane" @resume_cli
+eval "exec $cmd"
+}

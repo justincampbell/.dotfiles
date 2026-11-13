@@ -1,0 +1,27 @@
+#!/bin/bash
+# Reruns a window's original command (recorded by start-workflow) in this session,
+# so a retried chore keeps its own ending, such as the `exit` that closes setup.
+# Usage: rerun-window <window-name>
+
+set -euo pipefail
+
+name="${1:-}"
+case "$name" in
+    ""|-h|--help)
+        echo "Usage: rerun-window <window-name>   (reruns the command start-workflow gave that window)" >&2
+        exit 1 ;;
+esac
+
+session=$(tmux display-message -p -t "${TMUX_PANE:-}" '#{session_id}')
+window=$(tmux list-windows -t "$session" -F '#{window_id} #{window_name}' | awk -v n="$name" '$2 == n { print $1; exit }')
+[ -n "$window" ] || { echo "No window named $name in this session" >&2; exit 1; }
+command=$(tmux show-options -wqv -t "$window" @window_command)
+[ -n "$command" ] || { echo "Window $name has no recorded command" >&2; exit 1; }
+
+case "$(tmux display-message -p -t "$window" '#{pane_current_command}')" in
+    bash|zsh|sh|fish) ;;
+    *) echo "Window $name is still running something; not rerunning" >&2; exit 1 ;;
+esac
+
+tmux send-keys -t "$window" C-u "$command" C-m
+echo "Reran $name: $command"

@@ -30,6 +30,7 @@
 - Symlinks created by install script
 - Git config automation in install script
 - `WORKFLOW_BRIEF=<file>` appends a launcher's brief (what to build, what is decided, where results go) to any workflow prompt
+- Scripts that run for hours or days (`wait-for-wake`) wrap their body in `{ ... }`: bash reads a running script from disk, so an edit would corrupt copies already running
 
 ## Notes
 - Proactively work through TODO.md items to help maintain and improve the dotfiles

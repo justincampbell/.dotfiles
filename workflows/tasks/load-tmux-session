@@ -12,7 +12,7 @@ SESSIONS_DIR="${DOTFILES_DIR}/workflows/tmux/sessions"
 source "${DOTFILES_DIR}/workflows/shared.sh"
 
 usage() {
-    echo "Usage: $0 <session-config-name|path-to-yml>"
+    echo "Usage: $0 [--detached] <session-config-name|path-to-yml>"
     echo ""
     echo "Examples:"
     echo "  $0 dotfiles              # Loads ~/.dotfiles/workflows/tmux/sessions/dotfiles.yml"
@@ -35,6 +35,9 @@ usage() {
 }
 
 # Check for session config argument
+DETACHED=false
+[ "${1:-}" = "--detached" ] && { DETACHED=true; shift; }
+
 if [ $# -eq 0 ]; then
     usage
 fi
@@ -93,7 +96,9 @@ fi
 
 # Check if session already exists (= prefix forces exact match, not prefix match)
 if tmux has-session -t "=$SESSION_NAME" 2>/dev/null; then
-    if [ -n "${TMUX:-}" ]; then
+    if [ "$DETACHED" = true ]; then
+        :
+    elif [ -n "${TMUX:-}" ]; then
         tmux switch-client -t "$SESSION_NAME"
     else
         tmux attach-session -t "$SESSION_NAME"
@@ -170,8 +175,9 @@ done
 # Focus first window
 tmux select-window -t "$SESSION_NAME:1"
 
-# Switch to the new session
-if [ -n "${TMUX:-}" ]; then
+if [ "$DETACHED" = true ]; then
+    :
+elif [ -n "${TMUX:-}" ]; then
     tmux switch-client -t "$SESSION_NAME"
 else
     tmux attach-session -t "$SESSION_NAME"

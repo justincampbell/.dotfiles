@@ -56,6 +56,22 @@ if [ ! -d "$base_repo" ]; then
   exit 1
 fi
 
+# Called from inside the session it is about to remove (an agent's last action):
+# hand the work to a detached process so the caller's command returns, then let
+# that process take this pane down with the rest.
+if [ -z "${CLEANUP_DETACHED:-}" ] && [ -n "${TMUX_PANE:-}" ] && [ -n "$session_name" ] \
+   && [ "$(tmux display-message -p -t "$TMUX_PANE" '#{session_name}' 2>/dev/null)" = "$session_name" ]; then
+  log="$HOME/.cache/cleanup-$(basename "$worktree_dir").log"
+  mkdir -p "$HOME/.cache"
+  # The pane's exit HUPs our process group before nohup could exec; ignore it here so the child inherits that.
+  trap '' HUP
+  CLEANUP_DETACHED=1 nohup bash "$0" "$worktree_dir" > "$log" 2>&1 < /dev/null &
+  disown
+  echo "Cleanup of $worktree_dir runs in the background and closes session \"$session_name\" in a few seconds (log: ${log/#$HOME/~})." >&2
+  exit 0
+fi
+[ -n "${CLEANUP_DETACHED:-}" ] && sleep 2
+
 # Change to base repo for git operations
 cd "$base_repo"
 
@@ -130,18 +146,15 @@ fi
 if [ -n "$session_name" ] && tmux has-session -t "=$session_name" 2>/dev/null; then
   echo "Killing tmux session: $session_name" >&2
 
-  if [ -n "${TMUX:-}" ]; then
-    current_session=$(tmux display-message -p '#S')
-    if [ "$current_session" = "$session_name" ]; then
-      other_session=$(tmux list-sessions -F '#S' | grep -v "^$session_name$" | head -n 1)
-      if [ -n "$other_session" ]; then
-        tmux switch-client -t "=$other_session"
-      else
-        tmux new-session -d -s "main"
-        tmux switch-client -t "=main"
-      fi
+  # Move any client viewing this session elsewhere first, or it would be dropped.
+  for client in $(tmux list-clients -t "=$session_name" -F '#{client_name}' 2>/dev/null); do
+    other_session=$(tmux list-sessions -F '#S' | grep -v "^$session_name$" | head -n 1)
+    if [ -z "$other_session" ]; then
+      tmux new-session -d -s "main"
+      other_session="main"
     fi
-  fi
+    tmux switch-client -c "$client" -t "=$other_session" || true
+  done
 
   tmux kill-session -t "=$session_name"
 fi

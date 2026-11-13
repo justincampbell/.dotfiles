@@ -44,6 +44,42 @@ if [ ! -f "$prompt_file" ]; then
     exit 1
 fi
 
+# Refuse to add a session when the machine is already full. Counts only sessions
+# this script created (tmux option @workflow) whose ai window has a live process,
+# so planning, dotfiles, and other hand-run Claudes don't use up the budget.
+# Free memory comes from memory_pressure where it exists.
+check_session_budget() {
+    local max="${WORKFLOW_MAX_SESSIONS:-10}" min_free="${WORKFLOW_MIN_FREE_MEMORY:-10}" active free
+    [ -n "${WORKFLOW_FORCE:-}" ] && return 0
+    # Session ids, not names: names may hold spaces, and nothing in here may fail
+    # under set -e, or the launch dies without a message.
+    local sid wname cmd seen=" "
+    active=0
+    while IFS=$'\t' read -r sid wname cmd; do
+        [ "$wname" = "ai" ] || continue
+        case "$cmd" in bash|zsh|fish|sh|"") continue ;; esac
+        case "$seen" in *" $sid "*) continue ;; esac
+        if [ -n "$(tmux show-option -t "$sid" -qv @workflow 2>/dev/null || true)" ]; then
+            seen="$seen$sid "
+            active=$((active + 1))
+        fi
+    done < <(tmux list-panes -a -F '#{session_id}	#{window_name}	#{pane_current_command}' 2>/dev/null || true)
+    if [ "$active" -ge "$max" ]; then
+        echo "Session budget reached: $active active workflow sessions (WORKFLOW_MAX_SESSIONS=$max)." >&2
+        echo "End or clean up a session first (C-b W), or set WORKFLOW_FORCE=1." >&2
+        exit 1
+    fi
+    if command -v memory_pressure > /dev/null 2>&1; then
+        free=$(memory_pressure 2>/dev/null | sed -n 's/.*free percentage: \([0-9]*\)%.*/\1/p')
+        if [ -n "$free" ] && [ "$free" -lt "$min_free" ]; then
+            echo "Memory is at $free% free (WORKFLOW_MIN_FREE_MEMORY=$min_free)." >&2
+            echo "Park a server or end a session first (C-b W), or set WORKFLOW_FORCE=1." >&2
+            exit 1
+        fi
+    fi
+}
+[ "$print_prompt" = false ] && check_session_budget
+
 # Set default target directory
 target_dir="${PWD}"
 
@@ -218,11 +254,15 @@ if [ -n "$windows_yaml" ]; then
     # Check if session already exists
     if tmux has-session -t "=$session_name" 2>/dev/null; then
         echo "Session $session_name already exists" >&2
+        tmux set-option -t "$session_name" @workflow "$workflow_name" 2>/dev/null || true
+        tmux set-option -t "$session_name" @workflow_cli "$ai_cli" 2>/dev/null || true
 
         # Find the AI window and clear it, or create one if it doesn't exist
         ai_window=$(tmux list-windows -t "$session_name" -F "#{window_index}:#{window_name}" | grep ":ai$" | cut -d: -f1 || true)
 
-        if [ -n "$ai_window" ]; then
+        ai_pane_cmd=""
+        [ -n "$ai_window" ] && ai_pane_cmd=$(tmux display-message -p -t "$session_name:$ai_window" '#{pane_current_command}' 2>/dev/null || true)
+        if [ -n "$ai_window" ] && case "$ai_pane_cmd" in bash|zsh|sh|fish|"") false ;; *) true ;; esac; then
             echo "Clearing AI window context..." >&2
             tmux send-keys -t "$session_name:$ai_window" "/clear" C-m
             sleep 1
@@ -230,6 +270,21 @@ if [ -n "$windows_yaml" ]; then
             # Send the new prompt
             if [ -n "$processed_prompt" ] && [ -f "$processed_prompt" ]; then
                 echo "Sending new prompt to AI window..." >&2
+                prompt_content=$(cat "$processed_prompt")
+                tmux send-keys -t "$session_name:$ai_window" "$prompt_content"
+                sleep 0.5
+                tmux send-keys -t "$session_name:$ai_window" C-m
+            fi
+        elif [ -n "$ai_window" ]; then
+            # The previous worker ended (end-workflow-session leaves a shell): start
+            # a fresh CLI in the same window rather than typing into bash.
+            echo "AI window is at a shell; starting a new CLI in it..." >&2
+            tmux set-option -wu -t "$session_name:$ai_window" @resume_cli 2>/dev/null || true
+            tmux send-keys -t "$session_name:$ai_window" C-c C-u "$ai_cli" C-m
+            if [ -n "$processed_prompt" ] && [ -f "$processed_prompt" ]; then
+                sleep 3
+                tmux send-keys -t "$session_name:$ai_window" C-m
+                sleep 0.5
                 prompt_content=$(cat "$processed_prompt")
                 tmux send-keys -t "$session_name:$ai_window" "$prompt_content"
                 sleep 0.5
@@ -275,6 +330,8 @@ if [ -n "$windows_yaml" ]; then
     else
         # Create session starting in target directory
         tmux new-session -d -s "$session_name" -c "$target_dir"
+        tmux set-option -t "$session_name" @workflow "$workflow_name" 2>/dev/null || true
+        tmux set-option -t "$session_name" @workflow_cli "$ai_cli" 2>/dev/null || true
 
         # Give tmux a moment to fully create the session
         sleep 0.1
@@ -319,6 +376,7 @@ if [ -n "$windows_yaml" ]; then
                     prompt_file_path=""
                 fi
                 sleep 0.3
+                tmux set-option -w -t "$window_target" @window_command "$command"
                 tmux send-keys -t "$window_target" "$command" C-m
                 if [ "$name" = "ai" ]; then
                     fail_on_trust_dialog "$window_target" 30 || trust_blocked=true
@@ -357,6 +415,8 @@ else
 
     if tmux has-session -t "=$session_name" 2>/dev/null; then
         echo "Session $session_name already exists" >&2
+        tmux set-option -t "$session_name" @workflow "$workflow_name" 2>/dev/null || true
+        tmux set-option -t "$session_name" @workflow_cli "$ai_cli" 2>/dev/null || true
         if [ "$detached" = false ]; then
             echo "Switching to it" >&2
             if [ -n "${TMUX:-}" ]; then
@@ -368,6 +428,8 @@ else
     else
         # Create basic session with shell window
         tmux new-session -d -s "$session_name" -c "$target_dir"
+        tmux set-option -t "$session_name" @workflow "$workflow_name" 2>/dev/null || true
+        tmux set-option -t "$session_name" @workflow_cli "$ai_cli" 2>/dev/null || true
         tmux rename-window -t "$session_name:1" "shell"
 
         # Switch to the session (unless detached)

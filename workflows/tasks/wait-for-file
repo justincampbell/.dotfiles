@@ -1,0 +1,63 @@
+#!/bin/bash
+# Block until a marker file exists; fails early if the tmux window producing it has stopped
+#
+# Usage: wait-for-file <path> [--timeout SECONDS] [--window NAME]
+#
+# Exit 0 once the file exists. With --window, exit 1 as soon as that window is
+# gone or sitting at a shell prompt without having produced the file, and print
+# its last lines so the caller sees the error. Exit 2 on timeout (default 900 s).
+
+set -euo pipefail
+
+file=""
+timeout=900
+window=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --timeout) timeout="$2"; shift ;;
+        --window) window="$2"; shift ;;
+        -h|--help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) file="$1" ;;
+    esac
+    shift
+done
+[ -n "$file" ] || { echo "Usage: wait-for-file <path> [--timeout SECONDS] [--window NAME]" >&2; exit 1; }
+
+window_target=""
+if [ -n "$window" ] && [ -n "${TMUX:-}" ]; then
+    session=$(tmux display-message -p -t "${TMUX_PANE:-}" '#{session_id}' 2>/dev/null || true)
+    [ -n "$session" ] && window_target="$session:$window"
+fi
+
+window_state() {
+    [ -n "$window_target" ] || { echo running; return; }
+    local cmd
+    cmd=$(tmux display-message -p -t "$window_target" '#{pane_dead} #{pane_current_command}' 2>/dev/null) || { echo gone; return; }
+    case "$cmd" in
+        1\ *) echo gone ;;
+        0\ bash|0\ zsh|0\ sh|0\ fish) echo idle ;;
+        *) echo running ;;
+    esac
+}
+
+start=$(date +%s)
+while [ ! -e "$file" ]; do
+    if [ $(( $(date +%s) - start )) -ge "$timeout" ]; then
+        echo "Timed out after ${timeout}s waiting for $file" >&2
+        exit 2
+    fi
+    case "$(window_state)" in
+        gone)
+            echo "Window \"$window\" is gone and $file never appeared" >&2
+            exit 1 ;;
+        idle)
+            sleep 2
+            [ -e "$file" ] && break
+            echo "Window \"$window\" stopped without producing $file; its last lines:" >&2
+            tmux capture-pane -p -t "$window_target" 2>/dev/null | grep -v '^\s*$' | tail -15 >&2
+            echo "Fix the cause, then run \`rerun-window $window\` rather than typing the command yourself; the original closes the window when done." >&2
+            exit 1 ;;
+    esac
+    sleep 3
+done
+echo "$file is ready"

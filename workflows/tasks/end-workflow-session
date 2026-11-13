@@ -1,0 +1,99 @@
+#!/bin/bash
+# Ends the Claude process that owns this workflow session so its memory goes back
+# to active work. The worktree and tmux session stay, and the ai pane parks in
+# wait-for-wake: it resumes the conversation (`claude --continue`) when the PR, a
+# refocus answer, or a --wake criterion needs it, and cleans up after a merge.
+# Usage: end-workflow-session [--wake CRITERION]... "<one-line status>"
+
+set -euo pipefail
+
+usage() {
+    cat >&2 <<'EOF'
+Usage: end-workflow-session [--wake CRITERION]... "<one-line status>"
+
+Ends THIS session's Claude process (the one running the command). Run it only as
+the last step, after everything the workflow asked for is done and reported. The
+status line is written into the tmux pane so it survives Claude exiting, and the
+pane waits there until something wakes the session.
+
+Without --wake, the session wakes when its PR merges (clean worktrees are removed
+instead), closes, conflicts, fails CI, or gets a review or comment from someone
+else, when a refocus ask it filed is answered, and on review-station verdicts.
+--wake adds criteria (repeatable): ci-passed, ready, draft, auto-merge-disabled,
+merge-queue-removed, new-commit, file:PATH, after:45m|2h|1d, until:COMMAND.
+`wait-for-wake --help` describes each.
+Set END_WORKFLOW_DRY_RUN=1 to see which process would be ended.
+EOF
+}
+
+wake_args=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -h|--help) usage; exit 1 ;;
+        --wake) [ -n "${2:-}" ] || { usage; exit 1; }; wake_args+=(--wake "$2"); shift 2 ;;
+        -*) usage; exit 1 ;;
+        *) break ;;
+    esac
+done
+if [ $# -eq 0 ]; then
+    usage
+    echo "A status line is required." >&2
+    exit 1
+fi
+status="$*"
+
+pid=$$
+while [ "$pid" -gt 1 ]; do
+    comm=$(ps -o comm= -p "$pid" 2>/dev/null || true)
+    case "$comm" in
+        claude|*/claude) break ;;
+    esac
+    pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+    [ -n "$pid" ] || pid=0
+done
+
+if [ "$pid" -le 1 ]; then
+    echo "No claude process above this shell; nothing to end" >&2
+    exit 1
+fi
+
+if [ -n "${END_WORKFLOW_DRY_RUN:-}" ]; then
+    echo "Would end Claude (pid $pid): $(ps -o command= -p "$pid" | cut -c1-80)" >&2
+    exit 0
+fi
+
+# start-workflow records the CLI it launched; ps can't be trusted for it, since the
+# prompt is often a positional argument. --continue goes right after the binary,
+# where no variadic flag can swallow it.
+pane="${TMUX_PANE:-}"
+cli=""
+[ -n "$pane" ] && cli=$(tmux show-options -qv -t "$pane" @workflow_cli 2>/dev/null || true)
+[ -n "$cli" ] || cli="${WORKFLOW_AI_CLI:-claude}"
+read -r cli_bin cli_args <<< "$cli"
+resume_cli="$cli_bin --continue${cli_args:+ $cli_args}"
+
+tasks_dir=$(cd "$(dirname "$0")" && pwd)
+rm -f .workflow-prompt
+echo "Ending Claude (pid $pid). Resume with: $resume_cli" >&2
+# Let the tool call return first; then leave the status and a resume prompt in the
+# pane, since Claude's own final message disappears with its screen.
+[ -n "$pane" ] && { tmux set-option -w -t "$pane" @resume_cli "$resume_cli" 2>/dev/null || true; }
+(
+    sleep 2
+    kill -TERM "$pid" 2>/dev/null
+    if [ -n "$pane" ]; then
+        # Keys typed while the shell is still drawing its prompt (git status in a
+        # big worktree takes seconds) get echoed under the prompt and garbled, so
+        # wait for the shell to actually be reading before typing.
+        for _ in $(seq 1 30); do
+            sleep 1
+            case "$(tmux display-message -p -t "$pane" '#{pane_current_command}' 2>/dev/null)" in
+                bash|zsh|sh|fish) sleep 1; break ;;
+            esac
+        done
+        line="$(printf '%q' "$tasks_dir/wait-for-wake") --status $(printf '%q' "$status")"
+        for a in "${wake_args[@]+"${wake_args[@]}"}"; do line="$line $(printf '%q' "$a")"; done
+        tmux send-keys -t "$pane" C-u "$line" C-m 2>/dev/null
+    fi
+) > /dev/null 2>&1 &
+disown

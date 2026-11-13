@@ -8,4 +8,6 @@ Don't pause to ask permission for routine, reversible steps: restarting the PR w
 
 Before you push code changes or deliver review findings, launch an `Agent` subagent with `model: fable` to review the diff (or your findings) and address what it surfaces.
 
+A session that is only waiting (on CI, a merge queue, or a human) must not stay open; each one costs memory the active sessions need. When everything this workflow asked for is done and reported, run `end-workflow-session "<one-line status>"` as your very last action; it ends this Claude process. Never run it to explore what it does, and never before the work is complete. The worktree and tmux session remain, and the pane parks until something needs you: it resumes this conversation when your PR conflicts, fails CI, closes, or gets a review or comment from someone else, when I answer a refocus ask you filed, or when a review station records my verdict, and it removes the worktree itself when the PR merges. For anything else you wait on, add `--wake` criteria before the status (`end-workflow-session --help` lists them), e.g. `--wake ci-passed` or `--wake until:'<command that exits 0 when ready>'`. When you wake, the first message says why.
+
 ---

@@ -1,0 +1,69 @@
+#!/bin/bash
+# Brings back the Claude that end-workflow-session ended in a session's ai window
+# (same flags, --continue) and sends it a message. A live workflow Claude just
+# gets the message. Exits 1 when the session has neither.
+# Usage: resume-workflow-session [-t <tmux target>] "<message>"
+
+set -euo pipefail
+
+usage() {
+    cat >&2 <<'EOF'
+Usage: resume-workflow-session [-t <tmux target>] "<message>"
+
+Resumes the workflow Claude in the target's session (default: this pane's) and
+types the message into it. Only sessions whose Claude ended through
+end-workflow-session, or that still run a workflow Claude, are touched.
+EOF
+    exit 1
+}
+
+target="${TMUX_PANE:-}"
+case "${1:-}" in
+    -h|--help|"") usage ;;
+    -t) target="$2"; shift 2 ;;
+    -*) usage ;;
+esac
+message="$*"
+[ -n "$message" ] && [ -n "$target" ] || usage
+
+session=$(tmux display-message -p -t "$target" '#{session_id}')
+ai_window=$(tmux list-windows -t "$session" -F '#{window_id} #{window_name}' | awk '$2 == "ai" { print $1; exit }')
+[ -n "$ai_window" ] || { echo "No ai window in $session" >&2; exit 1; }
+
+wake_pid=$(tmux show-options -wqv -t "$ai_window" @wake_pid)
+if [ -n "$wake_pid" ] && kill -0 "$wake_pid" 2>/dev/null; then
+    source "$(dirname "$0")/../shared.sh"
+    inbox="$(wake_state_dir "$(tmux display-message -p -t "$ai_window" '#{pane_current_path}')")/inbox"
+    mkdir -p "$inbox"
+    printf '%s\n' "$message" > "$inbox/$(date +%s)-$$"
+    exit 0
+fi
+
+is_shell() {
+    case "$(tmux display-message -p -t "$ai_window" '#{pane_current_command}')" in
+        bash|zsh|sh|fish|"") return 0 ;;
+    esac
+    return 1
+}
+
+if is_shell; then
+    cli=$(tmux show-options -wqv -t "$ai_window" @resume_cli)
+    [ -n "$cli" ] || { echo "The ai window is at a shell but no workflow Claude ended there" >&2; exit 1; }
+    tmux set-option -wu -t "$ai_window" @resume_cli
+    # C-c leaves end-workflow-session's "Enter resumes" read for a clean prompt
+    tmux send-keys -t "$ai_window" C-c C-u "$cli" C-m
+    for _ in $(seq 1 20); do
+        sleep 0.5
+        is_shell || break
+    done
+    sleep 3
+    tmux send-keys -t "$ai_window" C-m
+    sleep 0.5
+elif [ -z "$(tmux show-options -qv -t "$session" @workflow)" ]; then
+    echo "The ai window runs a Claude that no workflow started; not typing into it" >&2
+    exit 1
+fi
+
+tmux send-keys -t "$ai_window" -l "$message"
+sleep 0.5
+tmux send-keys -t "$ai_window" C-m
