@@ -16,17 +16,18 @@ local function window_blocks(window)
 end
 
 -- An unlabeled tab reports "Window <hex>" but shows its terminal title (a Claude's --name).
-local function display_name(window)
+-- block.call only finds blocks outside the script's own session when given session_id.
+local function display_name(session_id, window)
   local label = window.label or ""
   if not label:match("^Window %x+$") then return label end
   local first = window_blocks(window)[1]
-  local t = first and rex.block.call("com.superlogical.terminal", "title", { block_id = first })
+  local t = first and rex.block.call("com.superlogical.terminal", "title", { block_id = first, session_id = session_id })
   local title = t and t.title and t.title:gsub("^[^%w]+", "") or ""
   return title ~= "" and title or label
 end
 
-local function sort_key(session_label, window)
-  local label = string.lower(display_name(window))
+local function sort_key(session_id, session_label, window)
+  local label = string.lower(display_name(session_id, window))
   return (label == string.lower(session_label or "") and "0" or "1") .. label .. "\0" .. window.window_id
 end
 
@@ -34,9 +35,12 @@ local function sort_session(session_id)
   local view = view_of(session_id)
   if not view or not view.windows then return end
 
-  local want = {}
-  for i, w in ipairs(view.windows) do want[i] = w end
-  table.sort(want, function(a, b) return sort_key(view.label, a) < sort_key(view.label, b) end)
+  local want, keys = {}, {}
+  for i, w in ipairs(view.windows) do
+    want[i] = w
+    keys[w.window_id] = sort_key(session_id, view.label, w)
+  end
+  table.sort(want, function(a, b) return keys[a.window_id] < keys[b.window_id] end)
 
   local sorted = true
   for i, w in ipairs(want) do
