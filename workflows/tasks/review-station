@@ -30,7 +30,7 @@ Usage: review-station [--server | --server-only] [--own-db] [--brief <file.md>] 
   --queue        PR URLs: when someone is watching refocus, file a review ask instead and open
                  nothing; the station opens when the item is started. Otherwise opens it now.
   --session      the Rex session (or a block in it) to open the tab in; default: the
-                 worktree's workflow session, else the project's session.
+                 Review session, which also holds the refocus queue.
   --focus        make the station its session's active tab (for a review the user just
                  asked to open; agents never pass it).
 EOF
@@ -119,14 +119,8 @@ if [ "$review" = true ]; then
     rm -f "$comments_file" "$verdict_file" "$done_file"
 fi
 
-# Beside the asker's tab when it has one, so the verdict can resume it
-if [ -z "$session" ]; then
-    session=$(workflow_state_get "$worktree_dir" .session_id)
-    rex session inspect "$session" --json > /dev/null 2>&1 || session=""
-    session="${session:-$(rex_ensure_session "$(project_session_label "$worktree_dir")" "$worktree_dir")}"
-fi
+[ -n "$session" ] || session=$(ensure_review_session)
 session=$(rex session inspect "$session" --json | jq -er '.session_id')
-[ -n "$(workflow_state_get "$worktree_dir" .session_id)" ] || workflow_state_set "$worktree_dir" .session_id "$session"
 
 yml="$worktree_dir/.workflow.yml"
 url=""

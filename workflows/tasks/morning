@@ -1,5 +1,5 @@
 #!/bin/bash
-# Bring the day up after a reboot: the refocus queue in the Inbox session, the Assistant and a planning
+# Bring the day up after a reboot: the refocus queue in the Review session, the Assistant and a planning
 # tab for every remembered epic/objective still open in Shortcut, whatever work/morning.sh adds (portal),
 # then the tools session. Tabs parked in wait-for-wake are only listed unless --parked restores them.
 # Idempotent: anything already running is left alone. Never moves the user's view.
@@ -40,27 +40,16 @@ run() {
 workspace="${WORKFLOW_SHORTCUT_WORKSPACE:-}"
 
 ensure_refocus() {
-    say "Inbox"
-    local sid block
-    sid=$(rex_session_id Inbox)
-    if [ -n "$sid" ]; then
-        for block in $(rex block ls -s "$sid" --json | jq -r '.blocks[].block_id'); do
-            if [ "$(rex_foreground "$block")" = refocus ]; then
-                note "already watching"
-                return
-            fi
-        done
-    fi
-    if [ "$dry_run" = true ]; then
-        note "would open a refocus tab in Inbox running refocus --watch"
-        return
-    fi
-    if [ -z "$sid" ]; then
-        block=$(rex new Inbox -c "$HOME" --window refocus --json | jq -er '.initial_windows[0].block_ids[0]')
+    say "Review"
+    local sid
+    sid=$(rex_session_id Review)
+    if [ -n "$sid" ] && review_session_watching "$sid"; then
+        note "already watching"
+    elif [ "$dry_run" = true ]; then
+        note "would open a refocus tab in Review running refocus --watch"
     else
-        block=$(rex_new_tab "$sid" refocus "$HOME")
+        ensure_review_session > /dev/null
     fi
-    rex_type "$block" "refocus --watch" > /dev/null
 }
 
 entity_open() {

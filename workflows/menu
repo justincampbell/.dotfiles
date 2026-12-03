@@ -157,11 +157,12 @@ popup() {
     [ -n "${REX_BLOCK:-}" ] || rex do session.select session_id="$session" > /dev/null 2>&1 || true
 }
 
-# Output-only runs get a tab in the "background" session, which never takes focus: it closes
-# when the command succeeds, and stays with a bell (Rex flags the session) when it fails.
+# Output-only runs get a tab in the "background" session, which never takes focus. It shows
+# as working while the command runs, closes when it succeeds, and reports an error (marked on
+# the tab and in the session picker) when it fails.
 # Usage: background_run <title> <dir> <command ending in "&& exit">
 background_run() {
-    local title="$1" dir="$2" command="$3" session block
+    local title="$1" dir="$2" command="$3" session block status
     session=$(rex_session_id background)
     if [ -n "$session" ]; then
         block=$(rex_new_tab "$session" "$title" "$dir") || die "Could not open a background tab"
@@ -169,7 +170,8 @@ background_run() {
         block=$(rex new background -c "$dir" --window "$title" --json | jq -er '.initial_windows[0].block_ids[0]') \
             || die "Could not create the background session"
     fi
-    rex_type "$block" "$command; printf '\\a'"
+    status=$(printf '%q' "$TASKS/rex-status")
+    rex_type "$block" "$status working $(printf '%q' "$title"); $command; $status error $(printf '%q' "$title failed")"
 }
 
 # Close the tab holding the focused pane, then remove its worktree if it is one.

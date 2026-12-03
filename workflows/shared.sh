@@ -106,6 +106,31 @@ ensure_planning_session() {
     rex_ensure_session Planning "$(cd "$1" && pwd)"
 }
 
+# True when the Review session has a pane running the refocus queue.
+review_session_watching() {
+    local block
+    for block in $(rex block ls -s "$1" --json 2>/dev/null | jq -r '.blocks[].block_id'); do
+        [ "$(rex_foreground "$block")" = refocus ] && return 0
+    done
+    return 1
+}
+
+# Print the ID of the "Review" session, which holds review stations and the refocus queue.
+# Creates it with `refocus --watch` as its first tab, and reopens that tab if it was closed.
+ensure_review_session() {
+    local sid created block=""
+    sid=$(rex_session_id Review)
+    if [ -z "$sid" ]; then
+        created=$(rex new Review -c "$HOME" --window refocus --json) || return 1
+        sid=$(jq -er .session_id <<< "$created")
+        block=$(jq -er '.initial_windows[0].block_ids[0]' <<< "$created")
+    elif ! review_session_watching "$sid"; then
+        block=$(rex_new_tab "$sid" refocus "$HOME") || return 1
+    fi
+    [ -n "$block" ] && rex_type "$block" "refocus --watch" > /dev/null
+    echo "$sid"
+}
+
 claude_session_names_file="${XDG_STATE_HOME:-$HOME/.local/state}/workflows/claude-session-names"
 wake_state_root="${XDG_STATE_HOME:-$HOME/.local/state}/workflows/wake"
 

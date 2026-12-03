@@ -3,7 +3,7 @@
 # When none is open it builds one from a tab, so the worktree setup and any failure
 # are visible. Unlike agent-launched stations, the reviewer asked for this one, so
 # the station becomes the active tab of its session and the app is asked to show it.
-# Tabs open in the session of the pane refocus runs in, else in a "refocus" session.
+# Tabs open in the Review session, beside the refocus queue.
 # Usage: refocus-review              (reads REFOCUS_ITEM_* from refocus)
 #        refocus-review --in-tab <brief> <url> [station flags...]   (internal)
 
@@ -99,12 +99,7 @@ if [ -n "$block" ]; then
     exit 0
 fi
 
-if [ -n "${REX_BLOCK:-}" ] && rex_block_exists "$REX_BLOCK"; then
-    session="$REX_BLOCK"
-else
-    session=$(rex_ensure_session refocus "$HOME")
-fi
-session=$(rex session inspect "$session" --json | jq -er '.session_id')
+session=$(ensure_review_session)
 
 brief="${TMPDIR:-/tmp}/refocus-review-$REFOCUS_ITEM_ID.md"
 {

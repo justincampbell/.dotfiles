@@ -61,6 +61,7 @@ fi
 [ "$native_verdict" = true ] && args+=(--verdict)
 [ -n "${REVIEW_DIFF:-}" ] && args+=("$REVIEW_DIFF")
 
+"$(dirname "$0")/rex-status" blocked "Review $(basename "$comments" .md | sed 's/^revise-/#/'): waiting for your verdict" question
 revise "${args[@]}"
 
 [ -n "$brief_block" ] && rex block close -s "$brief_block" "$brief_block" > /dev/null 2>&1
@@ -81,6 +82,7 @@ if [ -z "$verdict" ]; then
     esac
 fi
 
+"$(dirname "$0")/rex-status" clear
 echo "verdict: $verdict" > "$verdict_file"
 echo "Verdict:  $verdict  ($verdict_file)"
 [ -f "$comments" ] && echo "Comments: $comments"

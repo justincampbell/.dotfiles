@@ -1,0 +1,14 @@
+#!/bin/bash
+# Report what this terminal's program is doing to Rex (Program Status Protocol, OSC 7501).
+# Rex shows it on the tab header and in the session picker; done and error stay until seen.
+# Usage: rex-status <idle|working|done|blocked|error|clear> [message] [permission|question|auth]
+
+case "${1:-}" in
+    idle|working|done|blocked|error|clear) ;;
+    *) sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac
+
+body="state=$1:app=workflows"
+[ -n "${3:-}" ] && body="$body:kind=$3"
+[ -n "${2:-}" ] && body="$body:msg=$(printf '%s' "$2" | tr -d '[:cntrl:]' | base64 | tr -d '\n')"
+printf '\033]7501;%s\033\\' "$body"
