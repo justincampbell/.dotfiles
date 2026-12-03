@@ -7,6 +7,10 @@ local terminal = "com.superlogical.terminal"
 
 -- Claudes started with the refocus channel only resume after a restart if the rule lists its flag
 rex.set("resume.trust.claude.flags.--dangerously-load-development-channels", { "keep", values = "many" })
+rex.set("resume.trust.refocus", {
+  command = { "refocus" },
+  flags = { ["--addr"] = { "keep", values = 1 }, ["--dev"] = "keep", ["--serve"] = "keep", ["--watch"] = "keep" },
+})
 
 local function shell_quote(s)
   return "'" .. s:gsub("'", "'\\''") .. "'"
