@@ -1,7 +1,7 @@
 #!/bin/bash
 # The Rex Mac app's settings (stored in its preferences, not init.lua). Quit Rex first, run
 # this once on a new Mac, then reopen it. Refresh this list from a configured Mac with:
-#   defaults read com.superlogical.rex | grep -E '^    "?(Workspace|RexApp)'
+#   defaults read com.superlogical.rex | grep -E '^    "?(Workspace|RexApp|rex\.)'
 
 set -euo pipefail
 
@@ -52,3 +52,4 @@ write Workspace.terminalUseThemePalette -bool false
 write Workspace.usesAdvancedCustomization -bool true
 write Workspace.usesInactiveWindowStyles -bool true
 write Workspace.usesStandardInactiveWindowPaneStyles -bool true
+write rex.agents.names-sessions -bool false

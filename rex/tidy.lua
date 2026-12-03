@@ -3,7 +3,10 @@
 -- Failed --keep-open tabs stay open so their output can be read.
 
 -- These lead, in this order; everything else follows alphabetically. Names are lowercase.
-local pinned_sessions = { "background", "review", "planning", "tools" }
+local pinned_sessions = {
+  "background", "review", "assistant", "planning", "tools",
+  "rebels-fc", "rebels-1314-girls", "marple-coaching",
+}
 local pinned_tabs = { review = { "inbox" }, planning = { "assistant" } }
 
 local function rank(list, name)

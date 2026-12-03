@@ -101,9 +101,9 @@ parse_frontmatter() {
 
 source "$(dirname "${BASH_SOURCE[0]}")/rex.sh"
 
-# Print the Rex session ID for the planning vault, creating "Planning" if none exists.
+# Print the Rex session ID for the planning vault, creating "planning" if none exists.
 ensure_planning_session() {
-    rex_ensure_session Planning "$(cd "$1" && pwd)"
+    rex_ensure_session planning "$(cd "$1" && pwd)"
 }
 
 # A stable short id for a Google Calendar event URL (edit or view); fails for other URLs.
@@ -146,18 +146,18 @@ review_session_watching() {
     return 1
 }
 
-# Print the ID of the "Review" session, which holds review stations and the refocus queue.
+# Print the ID of the "review" session, which holds review stations and the refocus queue.
 # Creates it with `refocus --dev --serve` (the TUI, re-execing on a new install, serving the web
-# interface) in an "Inbox" tab first, and reopens that tab if it was closed.
+# interface) in an "inbox" tab first, and reopens that tab if it was closed.
 ensure_review_session() {
     local sid created block=""
-    sid=$(rex_session_id Review)
+    sid=$(rex_session_id review)
     if [ -z "$sid" ]; then
-        created=$(rex new Review -c "$HOME" --window Inbox --json) || return 1
+        created=$(rex new review -c "$HOME" --window inbox --json) || return 1
         sid=$(jq -er .session_id <<< "$created")
         block=$(jq -er '.initial_windows[0].block_ids[0]' <<< "$created")
     elif ! review_session_watching "$sid"; then
-        block=$(rex_new_tab "$sid" Inbox "$HOME") || return 1
+        block=$(rex_new_tab "$sid" inbox "$HOME") || return 1
     fi
     [ -n "$block" ] && rex_type "$block" "refocus --dev --serve" > /dev/null
     echo "$sid"

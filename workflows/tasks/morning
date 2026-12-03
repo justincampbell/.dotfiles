@@ -42,7 +42,7 @@ workspace="${WORKFLOW_SHORTCUT_WORKSPACE:-}"
 ensure_refocus() {
     say "Review"
     local sid
-    sid=$(rex_session_id Review)
+    sid=$(rex_session_id review)
     if [ -n "$sid" ] && review_session_watching "$sid"; then
         note "already watching"
     elif [ "$dry_run" = true ]; then
