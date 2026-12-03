@@ -71,7 +71,7 @@ ai_cli="${WORKFLOW_AI_CLI:-claude} --model '${model:-default}'"
 ai_cli="$ai_cli --name $(printf '%q' "$claude_name")"
 
 session_id=$(ensure_planning_session "$planning_dir")
-open_layout_tab "$session_id" """$planning_dir" "$key" '[{"name": "ai"}]' > /dev/null
+open_layout_tab "$session_id" "" "$planning_dir" "$key" '[{"name": "ai"}]' > /dev/null
 workflow_state_set "$key" .workflow_cli "$ai_cli"
 workflow_state_set "$key" .status running
 type_window_command "$key" ai "$ai_cli \"\$(cat $(printf '%q' "$prompt_path"))\""

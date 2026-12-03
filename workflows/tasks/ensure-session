@@ -63,7 +63,7 @@ if [ -f "$workflow_yml" ] && [ "$(yq eval '.windows | length' "$workflow_yml")" 
 fi
 [ -n "$windows_json" ] || windows_json=$(jq -nc --arg c "${WORKFLOW_AI_CLI:-claude}" '[{name: "ai", command: $c}]')
 
-open_layout_tab "$session_id" """$target_dir" "$target_dir" "$windows_json" > /dev/null
+open_layout_tab "$session_id" "" "$target_dir" "$target_dir" "$windows_json" > /dev/null
 
 count=$(jq length <<< "$windows_json")
 for ((i = 0; i < count; i++)); do

@@ -290,7 +290,7 @@ if [ -n "$ai_block" ]; then
     fi
 else
     session_id=$(rex_ensure_session "$session_label" "$target_dir")
-    ai_block=$(open_layout_tab "$session_id" """$target_dir" "$state_key" "$windows_json")
+    ai_block=$(open_layout_tab "$session_id" "" "$target_dir" "$state_key" "$windows_json")
     mark_running
 
     window_count=$(jq length <<< "$windows_json")
