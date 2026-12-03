@@ -149,13 +149,6 @@ show_workflow_menu() {
     menu_items+=("$key")
     menu_items+=("run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh start-worktree'")
 
-    # Idea option: free-text prompt -> worktree + AI session
-    local ikey=$(get_menu_key "idea" "$used_keys")
-    used_keys="${used_keys}${ikey}"
-    menu_items+=("Idea...")
-    menu_items+=("$ikey")
-    menu_items+=("run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh idea'")
-
     # Existing worktree option
     local existing_label="Existing Worktree..."
     if [ -n "$repo_name" ]; then
@@ -166,6 +159,29 @@ show_workflow_menu() {
     menu_items+=("$existing_label")
     menu_items+=("$ekey")
     menu_items+=("run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh open-worktree'")
+
+    # Idea option: free-text prompt -> worktree + AI session
+    local ikey=$(get_menu_key "idea" "$used_keys")
+    used_keys="${used_keys}${ikey}"
+    menu_items+=("Idea...")
+    menu_items+=("$ikey")
+    menu_items+=("run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh idea'")
+
+    # Edit project option: track / set type / untrack the current project
+    local edkey=$(get_menu_key "edit" "$used_keys")
+    used_keys="${used_keys}${edkey}"
+    menu_items+=("Edit project...")
+    menu_items+=("$edkey")
+    menu_items+=("run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh edit-project'")
+
+    # Capital keys are never auto-assigned, so a slip can't remove a worktree
+    menu_items+=("Clean up worktree / kill session")
+    menu_items+=("X")
+    menu_items+=("display-menu -T \" Clean up worktree / kill session? \" -x C -y C \"Cancel\" n \"\" \"Yes, clean up\" y \"run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh cleanup'\"")
+
+    menu_items+=("")
+    menu_items+=("")
+    menu_items+=("")
 
     # Open repo option
     local rkey=$(get_menu_key "repo" "$used_keys")
@@ -202,21 +218,12 @@ show_workflow_menu() {
     menu_items+=("$pkey")
     menu_items+=("run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh planning'")
 
-    # Edit project option: track / set type / untrack the current project
-    local edkey=$(get_menu_key "edit" "$used_keys")
-    used_keys="${used_keys}${edkey}"
-    menu_items+=("Edit project...")
-    menu_items+=("$edkey")
-    menu_items+=("run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh edit-project'")
-
-    # Review station: a PR's worktree with revise (and optionally its server), no Claude
-    local vkey=$(get_menu_key "review-station" "$used_keys")
-    used_keys="${used_keys}${vkey}"
-    menu_items+=("Review station...")
-    menu_items+=("$vkey")
-    menu_items+=("command-prompt -p 'PR URL or branch (--server to boot it):' \"run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh review-station:%1'\"")
-
     declare -F work_menu_items > /dev/null && work_menu_items
+
+    # B/P/S keep the capital keys they had at the top level; B confirms in its picker, S after a dry run
+    menu_items+=("Clean up...")
+    menu_items+=("C")
+    menu_items+=("display-menu -T \" Clean up \" \"Clean up sessions in bulk...\" B \"run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh cleanup-bulk'\" \"Park: stop this worktree's server\" P \"run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh park'\" \"Sweep stale worktrees (dry run, then confirm)\" S \"run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh sweep'\"")
 
     # Separator before projects
     menu_items+=("")
@@ -250,15 +257,14 @@ show_workflow_menu() {
 
     # tmux silently refuses to draw a menu taller than the client, so budget
     # the launchable rows to the space left after the fixed rows: the action
-    # items above (computed), the danger zone + Cancel below (3), the menu
-    # border (2), and the status line (1).
+    # items above (computed), the menu border (2), and the status line (1).
     local client_height
     client_height=$(tmux display-message -p '#{client_height}' 2>/dev/null)
     case "$client_height" in
         ''|*[!0-9]*) client_height=40 ;;
     esac
     local fixed_rows=$(( ${#menu_items[@]} / 3 ))
-    local budget=$(( client_height - fixed_rows - 6 ))
+    local budget=$(( client_height - fixed_rows - 3 ))
     [ "$budget" -lt 1 ] && budget=1
 
     local sorted_entries=()
@@ -310,32 +316,6 @@ show_workflow_menu() {
         menu_items+=("$mkey")
         menu_items+=("run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh open-repo'")
     fi
-
-    # Danger zone: clean up the current worktree (or kill the session if it's not
-    # a worktree), plus a bulk picker for several at once. Guarded by capital
-    # keys (never auto-assigned, need Shift) since they remove worktrees and kill
-    # tmux: X gets a centered y/N modal that defaults to Cancel, B confirms
-    # inside its own picker.
-    menu_items+=("")
-    menu_items+=("")
-    menu_items+=("")
-    menu_items+=("Clean up worktree / kill session")
-    menu_items+=("X")
-    menu_items+=("display-menu -T \" Clean up worktree / kill session? \" -x C -y C \"Cancel\" n \"\" \"Yes, clean up\" y \"run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh cleanup'\"")
-    menu_items+=("Clean up sessions in bulk...")
-    menu_items+=("B")
-    menu_items+=("run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh cleanup-bulk'")
-    menu_items+=("Park: stop this worktree's server")
-    menu_items+=("P")
-    menu_items+=("run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh park'")
-    menu_items+=("Sweep stale worktrees (dry run, then confirm)")
-    menu_items+=("S")
-    menu_items+=("run-shell 'bash $WORKFLOWS_DIR/tmux/menu-handler.sh sweep'")
-
-    # Cancel option
-    menu_items+=("Cancel")
-    menu_items+=("q")
-    menu_items+=("")
 
     # Signal the loading popup to close, then show the real menu
     echo "__DONE__" > "$status_file"
@@ -651,15 +631,6 @@ case "${1:-menu}" in
         trap '' HUP
         env -u TMUX_PANE bash "$WORKFLOWS_DIR/tasks/cleanup-git-worktree" "$worktree" \
             > "$HOME/.cache/cleanup-$(basename "$worktree").log" 2>&1 < /dev/null &
-        ;;
-    review-station:*)
-        # Runs in a popup from the current pane's repo so a bare branch name resolves.
-        args="${1#review-station:}"
-        pane_path=$(tmux display-message -p "#{pane_current_path}")
-        safe_path="${pane_path//\'/\'\\\'\'}"
-        safe_args="${args//\'/\'\\\'\'}"
-        tmux display-popup -E -w 80% -h 60% \
-            "cd '$safe_path' && bash $WORKFLOWS_DIR/tasks/review-station $safe_args; echo; read -p 'Enter to close'"
         ;;
     park)
         # Stop the dev server in the current worktree, keep its Claude session.
