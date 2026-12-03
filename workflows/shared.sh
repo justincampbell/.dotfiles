@@ -99,7 +99,7 @@ parse_frontmatter() {
     fi
 }
 
-# Print the tmux session for the planning vault, creating "planning" if none exists.
+# Print the tmux session for the planning vault, creating "Planning" if none exists.
 # Matches on session path so it converges with sessions ensure-tmux-session names after the dir.
 ensure_planning_session() {
     local planning_dir session_name
@@ -109,7 +109,7 @@ ensure_planning_session() {
         | awk -F'\t' -v dir="$planning_dir" '$1 == dir { print $2; exit }')
 
     if [ -z "$session_name" ]; then
-        session_name="planning"
+        session_name="Planning"
         echo "Creating planning session..." >&2
         tmux new-session -d -s "$session_name" -c "$planning_dir"
         tmux rename-window -t "$(tmux list-windows -t "=$session_name" -F '#{window_id}' | head -1)" "shell"

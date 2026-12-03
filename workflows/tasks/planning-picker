@@ -103,6 +103,7 @@ done <<< "$entities"
 
 # Build rows: recent local sessions first (▸), then active Shortcut items not yet started.
 input=$(
+    printf 'assistant\t-\t▸ Assistant\n'
     while IFS="$TAB" read -r _mtime type id base; do
         [ -n "$type" ] || continue
         local_ids["$type/$id"]=1
@@ -135,6 +136,7 @@ fi
 
 sel_type=$(cut -d"$TAB" -f1 <<< "$selection")
 sel_id=$(cut -d"$TAB" -f2 <<< "$selection")
+[ "$sel_type" = assistant ] && exec bash "$SCRIPT_DIR/start-planning" assistant
 url="https://app.shortcut.com/$workspace/$sel_type/$sel_id"
 
 exec bash "$SCRIPT_DIR/start-planning" "$url"

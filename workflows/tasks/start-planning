@@ -1,6 +1,7 @@
 #!/bin/bash
-# Start a planning session for a Shortcut epic or objective
-# Usage: start-planning [--detached] <shortcut-epic-or-objective-url>
+# Start a planning session for a Shortcut epic or objective, or the Assistant (a Claude in the
+# vault with no entity, always the first window)
+# Usage: start-planning [--detached] <shortcut-epic-or-objective-url|assistant>
 
 set -euo pipefail
 
@@ -19,8 +20,39 @@ detached=false
 url="${1:-}"
 
 if [ -z "$url" ]; then
-    echo "Usage: $0 [--detached] <shortcut-epic-or-objective-url>" >&2
+    echo "Usage: $0 [--detached] <shortcut-epic-or-objective-url|assistant>" >&2
     exit 1
+fi
+
+planning_dir="${WORKFLOW_PLANNING_DIR:-$HOME/Code/huntresslabs/Planning}"
+
+switch_to_planning() {
+    if [ "$detached" = true ]; then
+        :
+    elif [ -n "${TMUX:-}" ]; then
+        tmux switch-client -t "$session_name"
+    else
+        tmux attach-session -t "$session_name"
+    fi
+}
+
+if [ "$url" = assistant ]; then
+    session_name=$(ensure_planning_session "$planning_dir")
+    existing_window=$(tmux list-windows -t "=$session_name:" -F '#{window_id}:#{@planning-entity}' \
+        | grep ":assistant$" | cut -d: -f1 || true)
+    if [ -n "$existing_window" ]; then
+        echo "Assistant window already exists" >&2
+        [ "$detached" = true ] || tmux select-window -t "$existing_window"
+    else
+        claude_name=$(claude_session_name assistant Assistant Assistant)
+        window_target=$(tmux new-window -b -t "=$session_name:^" -n "$claude_name" -c "$planning_dir" -P -F '#{window_id}')
+        tmux set -w -t "$window_target" @planning-entity assistant
+        sleep 0.3
+        tmux send-keys -t "$window_target" "${WORKFLOW_AI_CLI:-claude} --name $(printf '%q' "$claude_name") --dangerously-load-development-channels plugin:refocus@refocus" C-m
+        ( trap '' HUP; accept_refocus_channel_warning "$window_target" ) > /dev/null 2>&1 &
+    fi
+    switch_to_planning
+    exit 0
 fi
 
 # Parse URL to determine entity type and ID
@@ -52,7 +84,6 @@ fi
 echo "Planning ${entity_type} ${entity_id} (${window_name})..." >&2
 
 # Ensure planning repo exists
-planning_dir="${WORKFLOW_PLANNING_DIR:-$HOME/Code/huntresslabs/Planning}"
 mkdir -p "$planning_dir"
 if [ ! -d "$planning_dir/.git" ]; then
     echo "Initializing planning git repo..." >&2
@@ -124,12 +155,6 @@ else
     ( trap '' HUP; accept_refocus_channel_warning "$window_target" ) > /dev/null 2>&1 &
 fi
 
-if [ "$detached" = true ]; then
-    :
-elif [ -n "${TMUX:-}" ]; then
-    tmux switch-client -t "$session_name"
-else
-    tmux attach-session -t "$session_name"
-fi
+switch_to_planning
 
 echo "Started planning session for ${entity_type} ${entity_id}" >&2
