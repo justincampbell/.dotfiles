@@ -19,7 +19,7 @@ export GPG_TTY=$(tty)
 export HISTCONTROL=ignoreboth
 export HISTSIZE=10000
 export PAGER=less
-export WORKFLOW_AI_CLI="claude --allow-dangerously-skip-permissions"
+export WORKFLOW_AI_CLI="claude-scoped --allow-dangerously-skip-permissions"
 export WORKFLOW_BRANCH_PREFIX="sc-new-story-"
 
 export PATH=$HOME/.dotfiles/bin:$PATH # Dotfiles
@@ -89,18 +89,6 @@ beep() { osascript -e "beep $@"; }
 
 # vim-brained
 alias :q=exit
-
-# tmux
-if [ -z "$TMUX" ]; then # Only do any of this if we're not inside a tmux session.
-  if tmux has-session; then
-    if ! tmux list-clients | grep attached > /dev/null; then
-      # If there is a session, only attach to it if no other clients are attached.
-      tmux attach
-    fi
-  else
-    tmux new-session -s Inbox
-  fi
-fi
 
 # Show q-queue status
 if [ -x "$(command -v q-queue)" ]; then

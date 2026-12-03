@@ -202,24 +202,12 @@ timer_status() {
   fi
 }
 
-tmux_window_title() {
-  if [ -n "$TMUX" ]; then
-    # Target this shell's own pane; untargeted commands hit the session's active window.
-    # No "else" re-enabling automatic-rename: it is already the global default, and
-    # turning it back on here clobbered windows named deliberately by the workflows.
-    if [ "$PWD" = "$HOME" ]; then
-      tmux rename-window -t "$TMUX_PANE" "🏠"
-    fi
-  fi
-}
-
 prompt_command() {
   timer_status
   node_status
   ruby_status
   use_status
   git_status
-  tmux_window_title
 
   set_ps1
 }
@@ -235,7 +223,7 @@ set_ps1() {
   # If exit code is nonzero, output it in red with a space.
   PS1='$(conditionally_display_exit_code)'
 
-  if [[ -z "$TMUX" && "$CODESPACES" ]]; then
+  if [[ "$CODESPACES" ]]; then
     PS1+='\[${dark_gray}\]${GITHUB_REPOSITORY} '
   fi
 
