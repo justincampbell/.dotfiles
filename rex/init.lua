@@ -92,7 +92,9 @@ local function pr_flow(ctx, url)
     local prefix = model ~= "pinned" and ("WORKFLOW_MODEL=" .. model .. " ") or ""
     command = prefix .. launch .. " " .. mode .. " " .. shell_quote(url)
   end
-  helper(ctx, { "popup", "PR", home, command .. " && exit" })
+  local repo, number = url:match("github%.com/[^/]+/([^/]+)/pull/(%d+)")
+  local title = mode .. " " .. (repo and (repo .. "#" .. number) or "PR")
+  helper(ctx, { "popup", "--background", title, home, command .. " && exit" })
 end
 
 local github_pr = "github%.com/[^/]+/[^/]+/pull/"

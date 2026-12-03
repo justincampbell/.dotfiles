@@ -129,7 +129,7 @@ calendar_event_short_id() {
 url_item() {
     case "$1" in
         *app.shortcut.com/*/story/*) [[ "$1" =~ /story/([0-9]+) ]] && echo "sc-${BASH_REMATCH[1]}" ;;
-        *github.com/*/issues/*) [[ "$1" =~ github\.com/[^/]+/([^/]+)/issues/([0-9]+) ]] && echo "${BASH_REMATCH[1]}#${BASH_REMATCH[2]}" ;;
+        *github.com/*/issues/*|*github.com/*/pull/*) [[ "$1" =~ github\.com/[^/]+/([^/]+)/(issues|pull)/([0-9]+) ]] && echo "${BASH_REMATCH[1]}#${BASH_REMATCH[3]}" ;;
         *datadoghq.com/incidents/*) [[ "$1" =~ /incidents/([0-9]+) ]] && echo "incident ${BASH_REMATCH[1]}" ;;
         *datadoghq.com/error-tracking/issue/*) [[ "$1" =~ /issue/([A-Za-z0-9-]+) ]] && echo "error ${BASH_REMATCH[1]:0:8}" ;;
         *github.com/*/*) [[ "$1" =~ github\.com/([^/]+/[^/?#]+) ]] && echo "${BASH_REMATCH[1]}" ;;
