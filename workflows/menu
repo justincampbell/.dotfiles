@@ -230,6 +230,7 @@ cmd_run() {
             q=$(task sweep-worktrees)
             popup "Sweep worktrees" "$dir" "$q > /tmp/sweep-report.txt 2>&1; less -R +G /tmp/sweep-report.txt; read -p 'Apply? [y/N] ' a && case \$a in y|Y) $q --apply 2>&1 | tee /tmp/sweep-apply.txt; echo; read -p 'Enter to close';; esac; exit" \
                 '[0.05,0.05,0.9,0.9]' ;;
+        tidy) rex do "$WORKFLOWS_DIR/../rex/tidy.lua" once=true > /dev/null && echo "Tidied tabs" ;;
         track-project)
             root=$(resolve_project_root "$dir") || die "Not in a project"
             [ -f "$root/.workflow.yml" ] && die "Already tracked"

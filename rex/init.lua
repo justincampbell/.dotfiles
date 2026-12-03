@@ -205,6 +205,7 @@ local entries = {
   { id = "cleanup-bulk", title = "Clean up sessions in bulk…", icon = "terminal", sub = true },
   { id = "park", title = "Park: stop this worktree's server", icon = "server", sub = true },
   { id = "sweep", title = "Sweep stale worktrees (dry run, then confirm)", icon = "clock", sub = true },
+  { id = "tidy", title = "Tidy tabs: sort them, drop empty sessions", icon = "terminal", sub = true },
 }
 
 local by_id = {}
