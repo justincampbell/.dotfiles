@@ -18,7 +18,6 @@ ln -fs ~/.dotfiles/.hushlogin ~/.hushlogin
 ln -fs ~/.dotfiles/.irbrc ~/.irbrc
 ln -fs ~/.dotfiles/.profile ~/.profile
 ln -fs ~/.dotfiles/.rdebugrc ~/.rdebugrc
-ln -fs ~/.dotfiles/.tmux.conf ~/.tmux.conf
 ln -fs ~/.dotfiles/gitignore ~/.gitignore
 
 if [ ! -d ~/.dotfiles/.git_templates ]; then
@@ -28,10 +27,9 @@ fi
 # Vim
 ln -sfn ~/.dotfiles/nvim ~/.config/nvim
 
-# Tmux plugins
-if [ -d "/opt/homebrew/opt/tpm/share/tpm" ]; then
-  /opt/homebrew/opt/tpm/share/tpm/bindings/install_plugins
-fi
+# Rex
+mkdir -p ~/.config/rex
+ln -fs ~/.dotfiles/rex/init.lua ~/.config/rex/init.lua
 
 # Codespaces
 if [[ "$CODESPACES" != "" ]]; then

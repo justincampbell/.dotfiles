@@ -20,7 +20,7 @@
 
 ## Testing/Validation
 - Use `nvim --headless` to check config syntax
-- **ALWAYS** use `tmux source-file ~/.tmux.conf` to reload tmux config immediately after making changes
+- **ALWAYS** run `rex config check` then `rex config reload` immediately after changing `rex/init.lua`
 - Most functionality requires user verification
 - Run relevant linters when available
 
