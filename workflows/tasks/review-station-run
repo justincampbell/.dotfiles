@@ -1,21 +1,28 @@
 #!/bin/bash
-# Runs revise inside a review-station window: brief pane above the diff, a
-# verdict after revise exits, then the tmux wait-for signal. Uses revise's own
-# --brief/--verdict when the installed version has them.
-# Usage: review-station-run <comments-file> <verdict-file> <signal> [brief-file] [station-id]
-# On approve the station is finished: its server is parked and the server-<id>
-# window closed. On request-changes both stay for the fix to come back to.
+# Runs revise inside a review-station tab: brief above the diff, a verdict after
+# revise exits, then creates the done file. Uses revise's own --brief/--verdict
+# when the installed version has them.
+# Usage: review-station-run <comments-file> <verdict-file> <done-file> [brief-file] [station-id]
+# On approve the station is finished: its server is parked and the server pane
+# closed. On request-changes the server stays for the fix to come back to.
 # REVIEW_DIFF=<file> reviews that patch instead of the worktree's branch; the
 # asker hears the answer through refocus, so no session is resumed and the
 # item is left answered for the asker to close.
 
 set -uo pipefail
 
+source "$(dirname "$0")/../shared.sh"
+
 comments="$1"
 verdict_file="$2"
-signal="$3"
+done_file="$3"
 brief="${4:-}"
 station="${5:-}"
+
+# The station's state: the worktree's (review-station) or review:<item> (refocus-review)
+key=$(workflow_key_for_block)
+station_dir="$PWD"
+[ -n "$key" ] && station_dir=$(workflow_state_get "$key" .dir) && station_dir="${station_dir:-$PWD}"
 
 help=$(revise --help 2>&1 || true)
 native_brief=false
@@ -39,14 +46,16 @@ if [ -z "${REVIEW_KEEP_COMMENTS:-}" ]; then
         rm -f "${TMPDIR:-/tmp}/revise/$store_key.json"
     fi
 fi
-brief_pane=""
+brief_block=""
 if [ -n "$brief" ] && [ -f "$brief" ]; then
     if [ "$native_brief" = true ]; then
         args+=(--brief "$brief")
-    elif [ -n "${TMUX_PANE:-}" ]; then
+    elif [ -n "${REX_BLOCK:-}" ]; then
         viewer="less -R"
         command -v bat > /dev/null && viewer="bat --paging=always --style=plain -l md"
-        brief_pane=$(tmux split-window -d -v -b -l 14 -P -F '#{pane_id}' "while :; do $viewer '$brief'; done")
+        brief_block=$(rex split -s "$REX_BLOCK" -b "$REX_BLOCK" --split=above --ratio 30 --label brief \
+            -c "$PWD" --focus=false --json -- sh -c "while :; do $viewer $(printf '%q' "$brief"); done" \
+            | jq -r '.block_ids[0] // empty')
     fi
 fi
 [ "$native_verdict" = true ] && args+=(--verdict)
@@ -54,7 +63,7 @@ fi
 
 revise "${args[@]}"
 
-[ -n "$brief_pane" ] && tmux kill-pane -t "$brief_pane" 2>/dev/null
+[ -n "$brief_block" ] && rex block close -s "$brief_block" "$brief_block" > /dev/null 2>&1
 
 verdict=""
 if [ "$native_verdict" = true ] && [ -f "$comments" ]; then
@@ -63,9 +72,9 @@ fi
 if [ -z "$verdict" ]; then
     echo
     printf 'Verdict  [a] approve  [c] changes requested  [x] not done: '
-    read -r -n1 key
+    read -r -n1 key_pressed
     echo
-    case "$key" in
+    case "$key_pressed" in
         a|A) verdict=approve ;;
         c|C) verdict=request-changes ;;
         *) verdict=none ;;
@@ -81,7 +90,7 @@ echo "Verdict:  $verdict  ($verdict_file)"
 # closed below once that worked; otherwise it stays answered for `claude --continue`.
 answered=false
 target=""
-[ -n "${TMUX_PANE:-}" ] && target=$(tmux show-options -wqv -t "$TMUX_PANE" @review_target 2>/dev/null || true)
+[ -n "$key" ] && target=$(workflow_state_get "$key" .review.target)
 if [ "$verdict" != none ] && [ -n "$target" ] && command -v refocus > /dev/null; then
     item=$(refocus show "$target" 2>/dev/null || true)
     if [ -n "$item" ] && [ "$(jq -r '.kind + " " + .state' <<< "$item")" = "review open" ]; then
@@ -97,9 +106,16 @@ if [ "$verdict" != none ] && [ -n "$target" ] && command -v refocus > /dev/null;
     fi
 fi
 
+server_block=""
+[ -n "$key" ] && server_block=$(workflow_state_get "$key" .blocks.server)
 if [ "$verdict" = approve ] && [ -n "$station" ]; then
-    park-session "$PWD" > /dev/null 2>&1 || true
-    tmux kill-window -t "server-$station" 2>/dev/null || true
+    "$(dirname "$0")/park-session" "$PWD" > /dev/null 2>&1 || true
+    if [ -n "$server_block" ]; then
+        rex block close -s "$server_block" "$server_block" > /dev/null 2>&1 || true
+        workflow_state_set "$key" .blocks.server ""
+        workflow_state_set "$key" .commands.server ""
+        server_block=""
+    fi
 fi
 
 # Opt-in (review-station --ship): an approve verdict also marks the PR ready and
@@ -113,6 +129,24 @@ if [ "$verdict" = approve ] && [ -n "${REVIEW_SHIP_PR:-}" ]; then
     fi
 fi
 
+# The station is closed from here on: its pane exits once this returns
+close_station() {
+    if [ -n "$key" ]; then
+        case "$key" in
+            review:*) rm -f "$(workflow_state_file "$key")" ;;
+            *)
+                workflow_state_set "$key" .blocks.review ""
+                workflow_state_set "$key" .commands.review ""
+                workflow_state_set "$key" .review ""
+                ;;
+        esac
+    fi
+    if [ -n "$server_block" ] && rex_block_exists "$server_block"; then
+        rex_rename_tab "$server_block" "server-${station:-review}" || true
+    fi
+    touch "$done_file"
+}
+
 feedback=false
 [ -f "$comments" ] && grep -v '^verdict:' "$comments" | grep -q '[^[:space:]]' && feedback=true
 heard=true
@@ -120,11 +154,11 @@ if [ "$verdict" != approve ] || [ "$feedback" = true ] || [ -n "${REVIEW_AUTHOR:
     heard=false
 fi
 if [ -n "${REVIEW_DIFF:-}" ]; then
-    tmux wait-for -S "$signal"
+    close_station
     exit 0
 fi
-if [ -n "${TMUX_PANE:-}" ] && [ "$heard" = false ]; then
-    message="Review station ${station:-$signal} closed with verdict: $verdict."
+if [ "$heard" = false ]; then
+    message="Review station ${station:-$(basename "$done_file" .done)} closed with verdict: $verdict."
     if [ "$verdict" = approve ] && [ -n "${REVIEW_AUTHOR:-}" ]; then
         message="$message Your PR is approved: take it out of draft (mark it ready and enable auto-merge), using the repo's pull-request skill if it has one."
         [ "$feedback" = true ] && message="$message The reviewer's comments are in $comments; address them first."
@@ -135,11 +169,11 @@ if [ -n "${TMUX_PANE:-}" ] && [ "$heard" = false ]; then
     fi
     [ "$verdict" = approve ] && [ -n "${REVIEW_AUTHOR:-}" ] \
         || message="$message If the reviewer asks a question or wants to discuss, answer here and wait for them rather than ending the session."
-    "$(dirname "$0")/resume-workflow-session" -t "$TMUX_PANE" "$message" \
-        && echo "Agent:    resumed in the ai window with the verdict" \
+    "$(dirname "$0")/resume-workflow-session" -t "$station_dir" "$message" \
+        && echo "Agent:    resumed in the worktree's ai pane with the verdict" \
         && heard=true
 fi
 [ "$answered" = true ] && [ "$heard" = true ] && refocus done "$target" > /dev/null
 
-tmux wait-for -S "$signal"
-# The caller appends `; exit`, so the window closes once the verdict is recorded
+close_station
+# The caller appends `; exit`, so the pane closes once the verdict is recorded

@@ -1,31 +1,31 @@
 #!/bin/bash
-# Fuzzy-pick a planning session (recent local dirs + active Shortcut epics/objectives) and start it
+# Planning choices for the Rex picker (the workflow_planning action in rex/init.lua): the
+# Assistant, recent local dirs, and active Shortcut epics/objectives.
+# Usage: planning-picker --json      the choices: [{kind, id, name, state, started, target}],
+#                                    where target is the argument start-planning takes
+#        planning-picker --cache     fresh, stale, or none: whether --json has to wait on Shortcut
+#        planning-picker --refresh   refetch Shortcut into the cache
+#
+# --json reads a stale cache as is and refreshes it in the background; only with no cache
+# does it wait on Shortcut, and the picker shows a loading popup for that.
 
 set -euo pipefail
 
-# Set up PATH for non-interactive context (display-popup)
+# Set up PATH for non-interactive context (menu actions)
 export PATH="$HOME/.dotfiles/bin:$HOME/.dotfiles/workflows/tasks:$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 # Source machine-local env (WORKFLOW_PLANNING_DIR, etc.)
 [ -f "$HOME/.profile.local" ] && source "$HOME/.profile.local"
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-source "$SCRIPT_DIR/../shared.sh"
-
 planning_dir="${WORKFLOW_PLANNING_DIR:-$HOME/Code/huntresslabs/Planning}"
 workspace="${WORKFLOW_SHORTCUT_WORKSPACE:-huntress}"
 
-TAB=$'\t'
-
-declare -A name_of state_of local_ids
-
-# Fetch active (not archived, not completed) epics + objectives from Shortcut as
-# TSV: type<TAB>id<TAB>name<TAB>state, sorted by recency. Best-effort and cached,
-# so repeat opens are instant and the picker still works offline (local dirs only).
 cache_dir="${TMPDIR:-/tmp}/planning-picker-cache"
 cache_file="$cache_dir/entities.tsv"
 cache_ttl=600
 
+# Active (not archived, not completed) epics + objectives as
+# TSV: type<TAB>id<TAB>name<TAB>state, sorted by recency.
 fetch_entities() {
     local epics objectives
     epics=$(short api /epics 2>/dev/null) || epics=""
@@ -42,20 +42,33 @@ fetch_entities() {
     }
 }
 
-load_entities() {
-    if [ -f "$cache_file" ] && [ "$(( $(date +%s) - $(stat -f %m "$cache_file") ))" -lt "$cache_ttl" ]; then
-        cat "$cache_file"
-        return
-    fi
-    local fresh
+# Keeps the old cache when Shortcut is unreachable.
+refresh_cache() {
+    local fresh tmp
     fresh=$(fetch_entities)
-    if [ -n "$fresh" ]; then
-        mkdir -p "$cache_dir"
-        printf '%s\n' "$fresh" > "$cache_file"
-        printf '%s\n' "$fresh"
-    elif [ -f "$cache_file" ]; then
-        cat "$cache_file"  # stale fallback when Shortcut is unreachable
+    [ -n "$fresh" ] || return 0
+    mkdir -p "$cache_dir"
+    tmp=$(mktemp "$cache_file.XXXXXX")
+    printf '%s\n' "$fresh" > "$tmp" && mv "$tmp" "$cache_file"
+}
+
+cache_state() {
+    if [ ! -f "$cache_file" ]; then
+        echo none
+    elif [ "$(( $(date +%s) - $(stat -f %m "$cache_file") ))" -lt "$cache_ttl" ]; then
+        echo fresh
+    else
+        echo stale
     fi
+}
+
+load_entities() {
+    case "$(cache_state)" in
+        none) refresh_cache ;;
+        stale) nohup "$0" --refresh > /dev/null 2>&1 < /dev/null & ;;
+    esac
+    [ -f "$cache_file" ] && cat "$cache_file"
+    return 0
 }
 
 # List local planning dirs as: mtime<TAB>type<TAB>id<TAB>dirname
@@ -74,69 +87,36 @@ list_local() {
     done
 }
 
-# Emit an fzf row: type<TAB>id<TAB>display
-make_row() {
-    local type="$1" id="$2" started="$3" base="${4:-}"
-    local key="$type/$id" name label state marker slug
-    name="${name_of[$key]:-}"
-    if [ -z "$name" ] && [ -n "$base" ]; then
-        slug="${base#*-}"
-        [ "$slug" = "$base" ] && slug=""
-        name=$(echo "$slug" | tr '-' ' ')
-    fi
-    [ -n "$name" ] || name="(no title)"
-    [ "$type" = epic ] && label=Epic || label=Objective
-    state="${state_of[$key]:-}"
-    [ "$started" = 1 ] && marker="▸" || marker=" "
-    printf '%s\t%s\t%s %-9s %-7s %s%s\n' \
-        "$type" "$id" "$marker" "$label" "$id" "$name" "${state:+  ·  $state}"
+# Choices as kind<TAB>id<TAB>started<TAB>name<TAB>state: the Assistant, recent local
+# dirs (started), then active Shortcut items not yet started.
+list_choices() {
+    local entities_file
+    entities_file=$(mktemp)
+    load_entities > "$entities_file"
+    printf 'assistant\t-\t1\tAssistant\t\n'
+    list_local | sort -t$'\t' -k1,1nr | awk -F'\t' -v OFS='\t' '
+        FILENAME == ARGV[1] {
+            if ($1 != "") { k = $1 "/" $2; name[k] = $3; state[k] = $4; order[++n] = k; kind[n] = $1; id[n] = $2 }
+            next
+        }
+        {
+            k = $2 "/" $3
+            if (k in seen) next
+            seen[k] = 1; nm = name[k]
+            if (nm == "") { nm = index($4, "-") ? substr($4, index($4, "-") + 1) : ""; gsub("-", " ", nm) }
+            print $2, $3, 1, (nm == "" ? "(no title)" : nm), state[k]
+        }
+        END { for (j = 1; j <= n; j++) if (!(order[j] in seen)) print kind[j], id[j], 0, (name[order[j]] == "" ? "(no title)" : name[order[j]]), state[order[j]] }
+    ' "$entities_file" -
+    rm -f "$entities_file"
 }
 
-printf 'Loading planning list…\r'
-entities=$(load_entities)
-
-while IFS="$TAB" read -r etype eid ename estate; do
-    [ -n "$etype" ] || continue
-    name_of["$etype/$eid"]="$ename"
-    state_of["$etype/$eid"]="$estate"
-done <<< "$entities"
-
-# Build rows: recent local sessions first (▸), then active Shortcut items not yet started.
-input=$(
-    printf 'assistant\t-\t▸ Assistant\n'
-    while IFS="$TAB" read -r _mtime type id base; do
-        [ -n "$type" ] || continue
-        local_ids["$type/$id"]=1
-        make_row "$type" "$id" 1 "$base"
-    done < <(list_local | sort -t"$TAB" -k1,1nr)
-
-    while IFS="$TAB" read -r etype eid _ename _estate; do
-        [ -n "$etype" ] || continue
-        [ -n "${local_ids[$etype/$eid]:-}" ] && continue
-        make_row "$etype" "$eid" 0
-    done <<< "$entities"
-)
-
-if [ -z "$input" ]; then
-    echo "No planning sessions found (no local dirs, and Shortcut is unavailable)."
-    echo "Press Enter to close…"
-    read -r _
-    exit 0
-fi
-
-selection=$(printf '%s\n' "$input" | fzf \
-    --delimiter="$TAB" --with-nth=3 \
-    --prompt="Planning> " --height=100% --border --info=inline \
-    --header="▸ = started · recent local sessions first, then active Shortcut epics/objectives") || true
-
-if [ -z "$selection" ]; then
-    echo "No planning session selected."
-    exit 0
-fi
-
-sel_type=$(cut -d"$TAB" -f1 <<< "$selection")
-sel_id=$(cut -d"$TAB" -f2 <<< "$selection")
-[ "$sel_type" = assistant ] && exec bash "$SCRIPT_DIR/start-planning" assistant
-url="https://app.shortcut.com/$workspace/$sel_type/$sel_id"
-
-exec bash "$SCRIPT_DIR/start-planning" "$url"
+case "${1:-}" in
+    --json)
+        list_choices | jq -Rn --arg ws "$workspace" '[inputs | split("\t") | {
+            kind: .[0], id: (if .[1] == "-" then null else .[1] end), started: (.[2] == "1"), name: .[3], state: (.[4] // "")
+        } | .target = (if .kind == "assistant" then "assistant" else "https://app.shortcut.com/\($ws)/\(.kind)/\(.id)" end)]' ;;
+    --cache) cache_state ;;
+    --refresh) refresh_cache ;;
+    *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac

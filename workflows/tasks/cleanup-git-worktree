@@ -1,5 +1,5 @@
 #!/bin/bash
-# Remove git worktree and associated tmux session
+# Remove git worktree and close its Rex tabs
 
 set -euo pipefail
 
@@ -38,16 +38,22 @@ else
   exit 1
 fi
 
-# Find tmux session by start directory (handles renamed sessions)
-session_name=""
-while IFS=$'\t' read -r sname spath; do
-    if [ "$spath" = "$worktree_dir" ]; then
-        session_name="$sname"
-        break
-    fi
-done < <(tmux list-sessions -F '#{session_name}	#{session_path}' 2>/dev/null || true)
-if [ -z "$session_name" ]; then
-    echo "No tmux session found for directory: $worktree_dir" >&2
+# Every state kept for this directory: the worktree's own, and review:<item> stations opened in it
+real_dir=$(cd "$worktree_dir" && pwd -P)
+state_files=()
+for f in "$workflow_state_root"/*/state.json; do
+  [ -f "$f" ] && [ "$(jq -r '.dir // empty' "$f" 2>/dev/null)" = "$real_dir" ] && state_files+=("$f")
+done
+
+# Its open tabs, one "<block> <window>" line each (a block names its session for rex)
+tabs=""
+if [ ${#state_files[@]} -gt 0 ]; then
+  tabs=$(for b in $(jq -r '.blocks // {} | .[]' "${state_files[@]}"); do
+    w=$(rex_block_window "$b") && [ -n "$w" ] && echo "$b $w"
+  done | sort -u -k2,2 || true)
+fi
+if [ -z "$tabs" ]; then
+  echo "No open tab found for directory: $worktree_dir" >&2
 fi
 
 # Verify base repo exists
@@ -56,18 +62,19 @@ if [ ! -d "$base_repo" ]; then
   exit 1
 fi
 
-# Called from inside the session it is about to remove (an agent's last action):
-# hand the work to a detached process so the caller's command returns, then let
-# that process take this pane down with the rest.
-if [ -z "${CLEANUP_DETACHED:-}" ] && [ -n "${TMUX_PANE:-}" ] && [ -n "$session_name" ] \
-   && [ "$(tmux display-message -p -t "$TMUX_PANE" '#{session_name}' 2>/dev/null)" = "$session_name" ]; then
+# Called from inside a tab it is about to close (an agent's last action): hand the
+# work to a detached process so the caller's command returns, then let that process
+# take this pane down with the rest.
+own_window=""
+[ -n "${REX_BLOCK:-}" ] && [ -n "$tabs" ] && own_window=$(rex_block_window "$REX_BLOCK")
+if [ -z "${CLEANUP_DETACHED:-}" ] && [ -n "$own_window" ] && awk -v w="$own_window" '$2 == w { f = 1 } END { exit !f }' <<< "$tabs"; then
   log="$HOME/.cache/cleanup-$(basename "$worktree_dir").log"
   mkdir -p "$HOME/.cache"
   # The pane's exit HUPs our process group before nohup could exec; ignore it here so the child inherits that.
   trap '' HUP
   CLEANUP_DETACHED=1 nohup bash "$0" "$worktree_dir" > "$log" 2>&1 < /dev/null &
   disown
-  echo "Cleanup of $worktree_dir runs in the background and closes session \"$session_name\" in a few seconds (log: ${log/#$HOME/~})." >&2
+  echo "Cleanup of $worktree_dir runs in the background and closes its tab in a few seconds (log: ${log/#$HOME/~})." >&2
   exit 0
 fi
 [ -n "${CLEANUP_DETACHED:-}" ] && sleep 2
@@ -75,27 +82,19 @@ fi
 # Change to base repo for git operations
 cd "$base_repo"
 
-# STEP 1: Kill other panes/windows in the session so processes release file handles
-# We can't kill the whole session yet — this script may be running inside it
-if [ -n "$session_name" ] && tmux has-session -t "=$session_name" 2>/dev/null; then
-  echo "Killing other panes in session: $session_name" >&2
-
-  current_pane="${TMUX_PANE:-}"
-
-  if [ -n "$current_pane" ]; then
-    # Kill all panes in the session except the one running this script
-    for pane_id in $(tmux list-panes -s -t "=$session_name" -F '#{pane_id}' 2>/dev/null); do
-      if [ "$pane_id" != "$current_pane" ]; then
-        tmux kill-pane -t "$pane_id" 2>/dev/null || true
-      fi
-    done
-  else
-    echo "Warning: TMUX_PANE not set, skipping pane cleanup" >&2
-  fi
-
+# STEP 1: Close the worktree's tabs so their processes release file handles, and
+# mark its state done
+if [ -n "$tabs" ]; then
+  while read -r block window; do
+    echo "Closing tab $window" >&2
+    rex window close -s "$block" "$window" > /dev/null 2>&1 || true
+  done <<< "$tabs"
   # Give processes a moment to exit and release file handles
   sleep 1
 fi
+for f in ${state_files[@]+"${state_files[@]}"}; do
+  workflow_state_set "$(jq -r .key "$f")" .status done || true
+done
 
 # STEP 2: Run the repo's worktree teardown (drops per-worktree databases etc.)
 # before the directory and its mise.local.toml are gone
@@ -140,23 +139,6 @@ if [ -d "$worktree_dir" ]; then
   git worktree prune
 else
   echo "No worktree directory found at: $worktree_dir" >&2
-fi
-
-# STEP 4: Kill the tmux session now that cleanup is done
-if [ -n "$session_name" ] && tmux has-session -t "=$session_name" 2>/dev/null; then
-  echo "Killing tmux session: $session_name" >&2
-
-  # Move any client viewing this session elsewhere first, or it would be dropped.
-  for client in $(tmux list-clients -t "=$session_name" -F '#{client_name}' 2>/dev/null); do
-    other_session=$(tmux list-sessions -F '#S' | grep -v "^$session_name$" | head -n 1)
-    if [ -z "$other_session" ]; then
-      tmux new-session -d -s "main"
-      other_session="main"
-    fi
-    tmux switch-client -c "$client" -t "=$other_session" || true
-  done
-
-  tmux kill-session -t "=$session_name"
 fi
 
 echo "Cleanup completed for: $worktree_dir" >&2

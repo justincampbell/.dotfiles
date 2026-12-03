@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-# Set up PATH for non-interactive context (display-popup)
+# Set up PATH for non-interactive context (menu actions)
 export PATH="$HOME/.dotfiles/bin:$HOME/.dotfiles/workflows/tasks:$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 # Source machine-local env (WORKFLOW_PLANNING_DIR, etc.) — env-only file, safe in
@@ -13,6 +13,7 @@ export PATH="$HOME/.dotfiles/bin:$HOME/.dotfiles/workflows/tasks:$HOME/.local/bi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$SCRIPT_DIR/../shared.sh"
+source "$SCRIPT_DIR/../layout.sh"
 
 url="${1:-}"
 
@@ -32,7 +33,7 @@ else
 fi
 
 # The eid is base64 of "<event-id> <organizer-email>". Decode best-effort just to
-# derive a stable short id for the window name; the running session does the real
+# derive a stable short id for the tab name; the running session does the real
 # lookup. URL-safe base64 -> standard, padded to a multiple of 4.
 b64="$(printf '%s' "$eid" | tr '_-' '/+')"
 while (( ${#b64} % 4 )); do b64+='='; done
@@ -40,9 +41,15 @@ event_id="$(printf '%s' "$b64" | base64 -d 2>/dev/null | cut -d' ' -f1 || true)"
 
 short_id="$(printf '%s' "${event_id:-$eid}" | tr -cd 'A-Za-z0-9' | tr 'A-Z' 'a-z' | cut -c1-12)"
 [ -n "$short_id" ] || short_id="event"
-window_name="meeting-$short_id"
+claude_name="meeting-$short_id"
 
-echo "Preparing for meeting ($window_name)..." >&2
+key="meeting:$short_id"
+if [ -n "$(ai_block_for "$key")" ]; then
+    echo "Tab for meeting $short_id already exists" >&2
+    exit 0
+fi
+
+echo "Preparing for meeting ($claude_name)..." >&2
 
 # Ensure planning repo exists (the vault holds meeting prep docs)
 planning_dir="${WORKFLOW_PLANNING_DIR:?Set WORKFLOW_PLANNING_DIR to the vault that holds meeting prep docs}"
@@ -52,63 +59,36 @@ if [ ! -d "$planning_dir/.git" ]; then
     git -C "$planning_dir" init
 fi
 
-# Build the prompt
-workflow_prompt="$SCRIPT_DIR/../prompts/prepare-for-meeting.md"
-available_tasks=$(list_available_tasks)
-tasks_file="/tmp/meeting-tasks-$$"
-echo "$available_tasks" > "$tasks_file"
-trap "rm -f '$tasks_file'" EXIT
-
 # Escape the URL for the sed replacement (calendar URLs can carry & and \)
 url_escaped="$(printf '%s' "$url" | sed 's/[&|\\]/\\&/g')"
 
-processed_prompt="/tmp/meeting-prompt-$$"
+# The prompt sits beside the tab's state, so tabs started together never read each other's
+workflow_prompt="$SCRIPT_DIR/../prompts/prepare-for-meeting.md"
+prompt_path="$(dirname "$(workflow_state_file "$key")")/prompt.md"
+mkdir -p "$(dirname "$prompt_path")"
+available_tasks=$(list_available_tasks)
 {
     while IFS= read -r line; do
         if [[ "$line" == *"{{available_tasks}}"* ]]; then
-            cat "$tasks_file"
+            printf '%s\n' "$available_tasks"
         else
             echo "$line"
         fi
     done < "$SCRIPT_DIR/../prompts/_system.md"
-    cat "$workflow_prompt"
-} | sed "s|{{arg1}}|${url_escaped}|g" > "$processed_prompt"
+    awk '/^---$/{if(++c==2) f=1; next} f' "$workflow_prompt"
+} | sed "s|{{arg1}}|${url_escaped}|g" > "$prompt_path"
 
-# Copy prompt to planning dir (avoids shell escaping issues with tmux send-keys)
-cp "$processed_prompt" "$planning_dir/.workflow-prompt"
-rm -f "$processed_prompt"
+echo "Starting $claude_name..." >&2
+model=$(parse_frontmatter "$workflow_prompt" "model")
+effort=$(parse_frontmatter "$workflow_prompt" "effort")
+ai_cli="${WORKFLOW_AI_CLI:-claude} --model '${model:-default}'"
+[ -n "$effort" ] && ai_cli="$ai_cli --effort '$effort'"
+ai_cli="$ai_cli --name $(printf '%q' "$claude_name")"
 
-session_name=$(ensure_planning_session "$planning_dir")
+session_id=$(ensure_planning_session "$planning_dir")
+open_layout_tab "$session_id" """$planning_dir" "$key" '[{"name": "ai"}]' > /dev/null
+workflow_state_set "$key" .workflow_cli "$ai_cli"
+workflow_state_set "$key" .status running
+type_window_command "$key" ai "$ai_cli \"\$(cat $(printf '%q' "$prompt_path"))\""
 
-# Reuse an existing window for this event, else create one. Keyed on a window option
-# rather than the window name, because the agent renames the window to the meeting
-# title once it has fetched the event (see Planning/CLAUDE.md).
-existing_window=$(tmux list-windows -t "$session_name" -F '#{window_index}:#{@meeting-event}' \
-    | grep ":${short_id}$" | cut -d: -f1 || true)
-
-if [ -n "$existing_window" ]; then
-    echo "Window for meeting $short_id already exists, switching to it..." >&2
-    tmux select-window -t "$session_name:$existing_window"
-else
-    echo "Creating window $window_name..." >&2
-    window_target=$(tmux new-window -t "$session_name" -n "$window_name" -c "$planning_dir" -P -F '#{window_id}')
-
-    tmux set -w -t "$window_target" @meeting-event "$short_id"
-
-    # Start AI CLI with the prompt (read from file to avoid escaping issues)
-    model=$(parse_frontmatter "$workflow_prompt" "model")
-    effort=$(parse_frontmatter "$workflow_prompt" "effort")
-    ai_cli="${WORKFLOW_AI_CLI:-claude} --model '${model:-default}'"
-    [ -n "$effort" ] && ai_cli="$ai_cli --effort '$effort'"
-    sleep 0.3
-    tmux send-keys -t "$window_target" "$ai_cli \"\$(cat .workflow-prompt)\"" C-m
-fi
-
-# Switch to the planning session
-if [ -n "${TMUX:-}" ]; then
-    tmux switch-client -t "$session_name"
-else
-    tmux attach-session -t "$session_name"
-fi
-
-echo "Started meeting prep session ($window_name)" >&2
+echo "Started meeting prep session ($claude_name)" >&2

@@ -1,0 +1,287 @@
+#!/bin/bash
+# Backs the Workflow menu in rex/init.lua: lists its dynamic entries and runs every entry.
+# The Lua side asks the questions (rex.ui.pick / rex.ui.input) and passes the answer here.
+#
+# Usage: menu list [--dir DIR]                  JSON: {repo, items: [{id, title, subtitle, icon}]}
+#        menu project [--dir DIR]               JSON: {root, name, tracked, type} for Edit project
+#        menu models <workflow>                 JSON: model picker items, pinned first
+#        menu planning <items|cache|suggest T>  the planning picker's choices, cache state, and Claude name for T
+#        menu run <entry> [--dir DIR] [text]    run an entry (start-worktree, open-repo, project:<name>, ...)
+#        menu popup [--background] <title> <dir> <command>   run a command in a floating pane that closes when it succeeds
+#                                                         (--background: a tab in the "background" session instead)
+#
+# DIR defaults to the working directory of $REX_BLOCK (the focused pane when Rex runs this).
+# Popups open in $REX_BLOCK's session, else in the session the Rex app shows.
+
+WORKFLOWS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TASKS="$WORKFLOWS_DIR/tasks"
+export PATH="$HOME/.dotfiles/bin:$TASKS:$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+[ -f "$HOME/.profile.local" ] && source "$HOME/.profile.local"
+source "$WORKFLOWS_DIR/shared.sh"
+
+TAB=$'\t'
+US=$'\037'
+
+die() { echo "$*" >&2; exit 1; }
+
+# e.g. "review-github-pr" -> "Review Github Pr"
+workflow_display_name() {
+    echo "$1" | sed 's/-/ /g' | awk '{for(i=1;i<=NF;i++) $i=toupper(substr($i,1,1)) tolower(substr($i,2))}1'
+}
+
+focused_dir() {
+    local dir=""
+    if [ -n "${REX_BLOCK:-}" ]; then
+        dir=$(rex block call -s "$REX_BLOCK" -b "$REX_BLOCK" pwd 2>/dev/null | jq -r '.pwd // .path // .cwd // empty' 2>/dev/null)
+        [ -d "$dir" ] || dir=$(rex block call -s "$REX_BLOCK" -b "$REX_BLOCK" process 2>/dev/null \
+            | jq -r '.foreground.cwd // .child.cwd // empty' 2>/dev/null)
+    fi
+    [ -d "$dir" ] || dir="$HOME"
+    echo "$dir"
+}
+
+# Nearest ancestor with a .workflow.yml; else the repo's main checkout; else a dir directly
+# under ~/Code/<org>/.
+resolve_project_root() {
+    local d="$1" common
+    while [ -n "$d" ] && [ "$d" != "/" ]; do
+        [ -f "$d/.workflow.yml" ] && { echo "$d"; return 0; }
+        d=$(dirname "$d")
+    done
+    common=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+    [ -n "$common" ] && { dirname "$common"; return 0; }
+    [ "$(dirname "$(dirname "$1")")" = "$HOME/Code" ] && { echo "$1"; return 0; }
+    return 1
+}
+
+yaml_display_name() {
+    local name
+    name=$(yq eval '.name' "$1" 2>/dev/null)
+    if [ -n "$name" ] && [ "$name" != "null" ]; then echo "$name"; else workflow_display_name "$2"; fi
+}
+
+# Sessions defined in dotfiles, then every ~/Code project with a .workflow.yml (worktrees,
+# whose .git is a file, excluded), as group<US>title<US>launch-name<US>subtitle sorted by
+# group (0 orchestrator, 1 ongoing, 2 anything else) then title.
+launch_entries() {
+    local files=() f dir title type group launch subtitle
+    for f in "$WORKFLOWS_DIR"/sessions/*.yml; do
+        [ -f "$f" ] && files+=("$f")
+    done
+    while read -r f; do
+        [ -f "${f%/*}/.git" ] || files+=("$f")
+    done < <(find "$HOME/Code" -maxdepth 3 -name .workflow.yml 2>/dev/null)
+    [ ${#files[@]} -gt 0 ] || return 0
+    US="$US" yq eval -N '[filename, .name // "", .type // ""] | join(strenv(US))' "${files[@]}" 2>/dev/null \
+        | while IFS="$US" read -r f title type; do
+            case "$f" in
+                "$WORKFLOWS_DIR"/sessions/*) launch="${f##*/}"; launch="${launch%.yml}"; subtitle="session" ;;
+                *) dir="${f%/*}"; launch="${dir##*/}"; subtitle="~${dir#$HOME}" ;;
+            esac
+            [ -n "$title" ] || title=$(workflow_display_name "$launch")
+            case "$type" in orchestrator) group=0 ;; ongoing) group=1 ;; *) group=2 ;; esac
+            printf '%s\n' "$group$US$title$US$launch$US$subtitle"
+        done | sort -t"$US" -k1,1 -k2,2f -u
+}
+
+# Employer entries: an executable work/menu prints id<TAB>title[<TAB>subtitle] for "items"
+# and runs one for "run <id>".
+work_entries() {
+    [ -x "$work_dir/menu" ] && "$work_dir/menu" items 2>/dev/null
+    return 0
+}
+
+cmd_list() {
+    local dir="$1" repo="" common id title subtitle group launch icon
+    common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && repo=$(basename "$(dirname "$common")")
+    {
+        while IFS="$TAB" read -r id title subtitle; do
+            [ -n "$id" ] || continue
+            printf '%s\n' "work:$id$US$title$US$subtitle${US}server"
+        done < <(work_entries)
+        while IFS="$US" read -r group title launch subtitle; do
+            case "$group" in 0) icon=star ;; 1) icon=clock ;; *) icon=folder ;; esac
+            printf '%s\n' "project:$launch$US$title$US$subtitle$US$icon"
+        done < <(launch_entries)
+    } | jq -R -s --arg repo "$repo" '
+        {repo: $repo, items: [split("\n")[] | select(length > 0) | split("\u001f")
+            | {id: .[0], title: .[1], subtitle: .[2], icon: .[3]}
+            | if .subtitle == "" then del(.subtitle) else . end]}'
+}
+
+cmd_project() {
+    local root yml type=""
+    root=$(resolve_project_root "$1") || { echo '{}'; return; }
+    yml="$root/.workflow.yml"
+    [ -f "$yml" ] && type=$(yq eval '.type // ""' "$yml" 2>/dev/null)
+    jq -n --arg root "$root" --arg name "$( [ -f "$yml" ] && yaml_display_name "$yml" "$(basename "$root")" || workflow_display_name "$(basename "$root")")" \
+        --argjson tracked "$( [ -f "$yml" ] && echo true || echo false)" --arg type "$type" \
+        '{root: $root, name: $name, tracked: $tracked, type: $type}'
+}
+
+# The prompt's pinned model comes first with no override, so Enter keeps it (it may carry a
+# [1m] suffix the bare alias would drop); unpinned starts on opus.
+cmd_models() {
+    local pinned m first="" rest=""
+    pinned=$(parse_frontmatter "$(workflow_prompt_file "$1")" model 2>/dev/null || true)
+    for m in haiku sonnet opus fable; do
+        if [ -n "$pinned" ] && [[ "$pinned" == *"$m"* ]]; then
+            first=$(jq -nc --arg t "$m (pinned)" '{id: "pinned", title: $t}')
+        else
+            rest="$rest$(jq -nc --arg m "$m" '{id: $m, title: $m}')"$'\n'
+        fi
+    done
+    [ -n "$first" ] || { first=$(jq -nc '{id: "opus", title: "opus"}'); rest=$(grep -v '"opus"' <<< "$rest"); }
+    printf '%s\n%s' "$first" "$rest" | jq -s -c '[.[] | select(. != null)]'
+}
+
+# The session popups open in: the focused pane's, else the first one the Rex app shows.
+popup_session() {
+    if [ -n "${REX_BLOCK:-}" ]; then
+        echo "$REX_BLOCK"
+    else
+        rex client ls --json 2>/dev/null | jq -r '[.clients[] | select(.info.kind == "app") | .session_ids[]?][0] // empty'
+    fi
+}
+
+# Usage: popup <title> <dir> <command> [bounds-json]
+popup() {
+    local title="$1" dir="$2" command="$3" bounds="${4:-[0.1,0.1,0.8,0.8]}" session args
+    session=$(popup_session)
+    [ -n "$session" ] || die "No Rex session to open \"$title\" in"
+    args=$(jq -nc --arg t "$title" --arg d "$dir" --arg i "$command"$'\r' --argjson b "$bounds" \
+        '{bounds: $b, focus: true, layout: {block: {flavor: "com.superlogical.terminal.shell", label: $t, options: {cwd: $d, initial_input: $i}}}}')
+    rex api call -s "$session" session.new_layer "$args" > /dev/null
+    # No pane to start from (a URL from Shortcuts or refocus): the guessed session may be off
+    # screen, so ask the app to show it; this needs Remote Control and is skipped without it.
+    [ -n "${REX_BLOCK:-}" ] || rex do session.select session_id="$session" > /dev/null 2>&1 || true
+}
+
+# Output-only runs get a tab in the "background" session, which never takes focus: it closes
+# when the command succeeds, and stays with a bell (Rex flags the session) when it fails.
+# Usage: background_run <title> <dir> <command ending in "&& exit">
+background_run() {
+    local title="$1" dir="$2" command="$3" session block
+    session=$(rex_session_id background)
+    if [ -n "$session" ]; then
+        block=$(rex_new_tab "$session" "$title" "$dir") || die "Could not open a background tab"
+    else
+        block=$(rex new background -c "$dir" --window "$title" --json | jq -er '.initial_windows[0].block_ids[0]') \
+            || die "Could not create the background session"
+    fi
+    rex_type "$block" "$command; printf '\\a'"
+}
+
+# Close the tab holding the focused pane, then remove its worktree if it is one.
+cleanup_here() {
+    local dir="$1" worktree window
+    worktree=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || true)
+    [ -n "$worktree" ] && [ -f "$worktree/.git" ] || worktree=""
+    [ -n "${REX_BLOCK:-}" ] && window=$(rex_block_window "$REX_BLOCK")
+    [ -n "$window" ] && rex window close -s "$REX_BLOCK" "$window" > /dev/null
+    [ -n "$worktree" ] || return 0
+    env -u REX_BLOCK bash "$TASKS/cleanup-git-worktree" "$worktree" \
+        > "$HOME/.cache/cleanup-$(basename "$worktree").log" 2>&1 < /dev/null
+}
+
+# Usage: set_project_type <dir> <orchestrator|ongoing|"">
+set_project_type() {
+    local root yml
+    root=$(resolve_project_root "$1") || die "Not in a project"
+    yml="$root/.workflow.yml"
+    [ -f "$yml" ] || die "Not a tracked project"
+    if [ -n "$2" ]; then
+        yq eval -i ".type = \"$2\"" "$yml" && echo "Set type: $2"
+    else
+        yq eval -i 'del(.type)' "$yml" && echo "Type cleared"
+    fi
+}
+
+# A task's full path, quoted for a command line, so popups run this checkout's scripts.
+task() {
+    printf '%q' "$TASKS/$1"
+}
+
+cmd_run() {
+    local entry="$1" dir="$2" text="$3" q root
+    q=$(printf '%q' "$text")
+    case "$entry" in
+        start-worktree)
+            [ -n "$text" ] || die "start-worktree needs a branch description"
+            popup "New worktree" "$dir" "$(task start-worktree) $q && exit" ;;
+        open-worktree) popup "Existing worktree" "$dir" "$(task open-worktree) && exit" ;;
+        idea)
+            [ -n "$text" ] || die "idea needs text"
+            popup "Idea" "$dir" "$(task start-idea) $q && exit" ;;
+        open-repo) popup "Open project" "$HOME" "$(task open-repo) && exit" ;;
+        clone-repo)
+            [ -n "$text" ] || die "clone-repo needs a URL or org/repo"
+            popup "Clone project" "$HOME" "$(task clone-github-repo) $q && exit" ;;
+        create-repo)
+            [ -n "$text" ] || die "create-repo needs org/repo"
+            popup "New project" "$HOME" "$(task create-repo) $q && exit" ;;
+        handle-url)
+            [ -n "$text" ] || die "handle-url needs a URL"
+            "$TASKS/handle-workflow-url" "$text" ;;
+        cleanup) cleanup_here "$dir" ;;
+        cleanup-bulk) popup "Clean up sessions" "$HOME" "$(task cleanup-sessions) && exit" ;;
+        park) "$TASKS/park-session" "$dir" 2>&1 | tail -1 ;;
+        sweep)
+            q=$(task sweep-worktrees)
+            popup "Sweep worktrees" "$dir" "$q > /tmp/sweep-report.txt 2>&1; less -R +G /tmp/sweep-report.txt; read -p 'Apply? [y/N] ' a && case \$a in y|Y) $q --apply 2>&1 | tee /tmp/sweep-apply.txt; echo; read -p 'Enter to close';; esac; exit" \
+                '[0.05,0.05,0.9,0.9]' ;;
+        track-project)
+            root=$(resolve_project_root "$dir") || die "Not in a project"
+            [ -f "$root/.workflow.yml" ] && die "Already tracked"
+            text=$(workflow_display_name "$(basename "$root")")
+            printf 'name: "%s"\n' "$text" > "$root/.workflow.yml" && echo "Tracked project: $text" ;;
+        set-project-type)
+            case "$text" in orchestrator|ongoing) set_project_type "$dir" "$text" ;; *) die "Type is orchestrator or ongoing" ;; esac ;;
+        unset-project-type) set_project_type "$dir" "" ;;
+        untrack-project)
+            root=$(resolve_project_root "$dir") || die "Not in a project"
+            [ -f "$root/.workflow.yml" ] || die "Not a tracked project"
+            rm -f "$root/.workflow.yml" && echo "Untracked project (deleted .workflow.yml)" ;;
+        project:*)
+            q=$(printf '%q' "${entry#project:}")
+            popup "${entry#project:}" "$HOME" "$(task load-session) $q && exit" '[0.2,0.3,0.6,0.35]' ;;
+        work:*)
+            [ -x "$work_dir/menu" ] || die "No work/menu"
+            "$work_dir/menu" run "${entry#work:}" ;;
+        *) die "Unknown entry: $entry" ;;
+    esac
+}
+
+# Parse [--dir DIR] and the remaining positional text.
+sub="${1:-}"; [ $# -gt 0 ] && shift
+dir="" background=false positional=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --dir) dir="$2"; shift 2 ;;
+        --background) background=true; shift ;;
+        *) positional+=("$1"); shift ;;
+    esac
+done
+[ -n "$dir" ] || case "$sub" in list|project|run) dir=$(focused_dir) ;; esac
+
+case "$sub" in
+    list) cmd_list "$dir" ;;
+    project) cmd_project "$dir" ;;
+    models) [ -n "${positional[0]:-}" ] || die "Usage: menu models <workflow>"; cmd_models "${positional[0]}" ;;
+    run) [ -n "${positional[0]:-}" ] || die "Usage: menu run <entry> [--dir DIR] [text]"; cmd_run "${positional[0]}" "$dir" "${positional[1]:-}" ;;
+    planning)
+        case "${positional[0]:-}" in
+            items) "$TASKS/planning-picker" --json ;;
+            cache) "$TASKS/planning-picker" --cache ;;
+            suggest) "$TASKS/start-planning" --suggest-name "${positional[1]:?Usage: menu planning suggest <target>}" ;;
+            *) die "Usage: menu planning <items|cache|suggest TARGET>" ;;
+        esac ;;
+    popup)
+        [ ${#positional[@]} -ge 3 ] || die "Usage: menu popup [--background] <title> <dir> <command>"
+        if [ "$background" = true ]; then
+            background_run "${positional[@]:0:3}"
+        else
+            popup "${positional[@]:0:3}"
+        fi ;;
+    *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$sub" ] || [ "$sub" = --help ] || [ "$sub" = -h ] || exit 1 ;;
+esac

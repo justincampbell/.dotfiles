@@ -40,7 +40,7 @@ worktree_dir=$("$DOTFILES_DIR/workflows/tasks/ensure-git-worktree" "$branch_name
 echo ""
 echo "Worktree: $worktree_dir"
 
-# Hand off to start-workflow, which composes the Opus prompt (idea.md),
-# creates the ai/revise/rename windows, and switches to the new session.
+# Hand off to start-workflow, which composes the Opus prompt (idea.md)
+# and opens the worktree's tab in the background.
 cd "$worktree_dir"
 exec "$DOTFILES_DIR/workflows/tasks/start-workflow" idea "$idea"

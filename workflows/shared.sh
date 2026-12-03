@@ -99,35 +99,11 @@ parse_frontmatter() {
     fi
 }
 
-# Print the tmux session for the planning vault, creating "Planning" if none exists.
-# Matches on session path so it converges with sessions ensure-tmux-session names after the dir.
+source "$(dirname "${BASH_SOURCE[0]}")/rex.sh"
+
+# Print the Rex session ID for the planning vault, creating "Planning" if none exists.
 ensure_planning_session() {
-    local planning_dir session_name
-    planning_dir=$(cd "$1" && pwd)
-
-    session_name=$(tmux list-sessions -F "#{session_path}	#{session_name}" 2>/dev/null \
-        | awk -F'\t' -v dir="$planning_dir" '$1 == dir { print $2; exit }')
-
-    if [ -z "$session_name" ]; then
-        session_name="Planning"
-        echo "Creating planning session..." >&2
-        tmux new-session -d -s "$session_name" -c "$planning_dir"
-        tmux rename-window -t "$(tmux list-windows -t "=$session_name" -F '#{window_id}' | head -1)" "shell"
-    fi
-
-    echo "$session_name"
-}
-
-# Append display-popup flags mirroring the menu theme to the caller's popup_flags array.
-add_popup_theme() {
-    local border_lines border_style style
-    border_lines=$(tmux show-options -gqv menu-border-lines)
-    border_style=$(tmux show-options -gqv menu-border-style)
-    style=$(tmux show-options -gqv menu-style)
-    [ -n "$border_lines" ] && popup_flags+=(-b "$border_lines")
-    [ -n "$border_style" ] && popup_flags+=(-S "$border_style")
-    [ -n "$style" ] && popup_flags+=(-s "$style")
-    return 0
+    rex_ensure_session Planning "$(cd "$1" && pwd)"
 }
 
 claude_session_names_file="${XDG_STATE_HOME:-$HOME/.local/state}/workflows/claude-session-names"
@@ -144,21 +120,29 @@ wake_state_dir() {
 # Usage: claude_session_name <key> <suggestion> [label]
 claude_session_name() {
     local key="$1" suggestion="$2" label="${3:-$1}" name
-    name=$(awk -F'\t' -v k="$key" '$1 == k { print $2 }' "$claude_session_names_file" 2>/dev/null | tail -1)
+    name=$(remembered_claude_session_name "$key")
     if [ -z "$name" ] && [ -t 0 ]; then
         read -r -p "Claude session name for $label [$suggestion]: " name || true
         name="${name:-$suggestion}"
-        mkdir -p "$(dirname "$claude_session_names_file")"
-        printf '%s\t%s\n' "$key" "$name" >> "$claude_session_names_file"
+        remember_claude_session_name "$key" "$name"
     fi
     echo "${name:-$suggestion}"
+}
+
+remembered_claude_session_name() {
+    awk -F'\t' -v k="$1" '$1 == k { print $2 }' "$claude_session_names_file" 2>/dev/null | tail -1
+}
+
+remember_claude_session_name() {
+    mkdir -p "$(dirname "$claude_session_names_file")"
+    printf '%s\t%s\n' "$1" "$2" >> "$claude_session_names_file"
 }
 
 # Add --name to a window command that launches Claude; other commands pass through.
 # Goes before a trailing `--`, which variadic flags need to stop swallowing arguments.
 with_claude_name() {
     local cmd="$1" name="$2" flag
-    [[ "$cmd" =~ ^(claude|\$WORKFLOW_AI_CLI|\$\{WORKFLOW_AI_CLI[^}]*\})([[:space:]]|$) ]] || { echo "$cmd"; return; }
+    [[ "$cmd" =~ ^(claude(-scoped)?|\$WORKFLOW_AI_CLI|\$\{WORKFLOW_AI_CLI[^}]*\})([[:space:]]|$) ]] || { echo "$cmd"; return; }
     flag="--name $(printf '%q' "$name")"
     if [[ "$cmd" == *" --" ]]; then
         echo "${cmd% --} $flag --"
@@ -167,14 +151,13 @@ with_claude_name() {
     fi
 }
 
-# Print the name of the tmux session whose start directory is this path, if any.
-# Sessions get humanized names after launch, so a name derived from the directory
-# no longer finds them; matching by path reuses the session instead of adding a twin.
-session_for_path() {
-    local dir
-    dir=$(cd "$1" 2>/dev/null && pwd -P) || return 0
-    tmux list-sessions -F "#{session_path}	#{session_name}" 2>/dev/null \
-        | awk -F'\t' -v d="$dir" '$1 == d { print $2; exit }'
+# Print the ai block of the tab already open for this key (a directory or a state key),
+# if that block still exists, so a relaunch reuses the tab instead of adding a twin.
+ai_block_for() {
+    local block
+    block=$(workflow_state_get "$1" .blocks.ai)
+    [ -n "$block" ] && rex_block_exists "$block" && echo "$block"
+    return 0
 }
 
 # Run a network call with a time limit and a dated message when it starts, so a
@@ -217,14 +200,14 @@ pretrust_worktree() {
     fi
 }
 
-# Watch a pane for Claude's trust dialog; returns 1 (after a loud message) if it
+# Watch a block for Claude's trust dialog; returns 1 (after a loud message) if it
 # is still there once the wait is over.
-# Usage: fail_on_trust_dialog <pane-or-window-target> [seconds]
+# Usage: fail_on_trust_dialog <block> [seconds]
 fail_on_trust_dialog() {
     local target="$1" secs="${2:-30}" i seen=false
     for ((i=0; i<secs; i++)); do
         sleep 1
-        if tmux capture-pane -p -t "$target" 2>/dev/null | grep -q 'trust this folder'; then
+        if rex_capture "$target" | grep -q 'trust this folder'; then
             seen=true
         elif [ "$seen" = true ]; then
             return 0
@@ -238,28 +221,29 @@ fail_on_trust_dialog() {
 }
 
 # The Claude name of the planning session launching this workflow: WORKFLOW_PLANNER,
-# else the planning window this command runs in (a planner's Bash tool inherits its pane).
+# else the planning tab this command runs in (a planner's Bash tool inherits REX_BLOCK).
 planning_session_for_launch() {
     [ -n "${WORKFLOW_PLANNER:-}" ] && { echo "$WORKFLOW_PLANNER"; return; }
-    [ -n "${TMUX_PANE:-}" ] || return 0
-    local entity
-    entity=$(tmux show-options -wqv -t "$TMUX_PANE" @planning-entity 2>/dev/null)
+    local key entity
+    key=$(workflow_key_for_block)
+    [ -n "$key" ] || return 0
+    entity=$(workflow_state_get "$key" .planning_entity)
     [ -n "$entity" ] || return 0
     awk -F'\t' -v k="$entity" '$1 == k { name = $2 } END { if (name != "") print name }' "$claude_session_names_file" 2>/dev/null
 }
 
 # Confirm Claude's --dangerously-load-development-channels warning, but only when the
 # refocus plugin is the sole channel it names.
-# Usage: accept_refocus_channel_warning <pane-or-window-target> [seconds]
+# Usage: accept_refocus_channel_warning <block> [seconds]
 accept_refocus_channel_warning() {
     local target="$1" secs="${2:-60}" i screen
     for ((i=0; i<secs; i++)); do
         sleep 1
-        screen=$(tmux capture-pane -p -t "$target" 2>/dev/null) || return 0
+        screen=$(rex_capture "$target") || return 0
         grep -q 'WARNING: Loading development channels' <<< "$screen" || continue
         grep -qx ' *Channels: plugin:refocus@refocus *' <<< "$screen" || return 0
         grep -q '❯ 1. I am using this for local development' <<< "$screen" || continue
-        tmux send-keys -t "$target" Enter
+        rex_keys "$target" enter
         return 0
     done
 }

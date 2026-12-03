@@ -1,21 +1,22 @@
 #!/bin/bash
-# Opens a review window for a PR or branch: its worktree (created if needed) with
+# Opens a review tab for a PR or branch: its worktree (created if needed) with
 # `revise` writing comments and a verdict to files, and optionally the repo's dev
-# server on the worktree's own port. No Claude session.
+# server on the worktree's own port in a pane below. No Claude session.
 # Usage: review-station [--server] [--own-db] [--brief <file.md>] <github-pr-url | branch-name>
 
 set -euo pipefail
 
 [ -f "$HOME/.profile.local" ] && source "$HOME/.profile.local"
 source "$(dirname "$0")/../shared.sh"
-export PATH="$(cd "$(dirname "$0")" && pwd):$HOME/.dotfiles/bin:$PATH"
+tasks_dir="$(cd "$(dirname "$0")" && pwd)"
+export PATH="$tasks_dir:$HOME/.dotfiles/bin:$PATH"
 
 usage() {
     cat >&2 <<'EOF'
-Usage: review-station [--server | --server-only] [--own-db] [--brief <file.md>] [--author] <github-pr-url | branch-name>
+Usage: review-station [--server | --server-only] [--own-db] [--brief <file.md>] [--author] [--session <id>] [--focus] <github-pr-url | branch-name>
   --server       boot the repo's dev server in the worktree. Uses the main checkout's
                  databases (real dev data) unless the branch adds migrations.
-  --server-only  boot or restart the server for an existing station; no review window,
+  --server-only  boot or restart the server for an existing station; no review tab,
                  existing comments and verdict files are left alone.
   --own-db       with a server: build the worktree's own databases instead (slower,
                  required when the branch has migrations).
@@ -28,6 +29,10 @@ Usage: review-station [--server | --server-only] [--own-db] [--brief <file.md>] 
                  it to take the PR out of draft (other verdicts resume it either way).
   --queue        PR URLs: when someone is watching refocus, file a review ask instead and open
                  nothing; the station opens when the item is started. Otherwise opens it now.
+  --session      the Rex session (or a block in it) to open the tab in; default: the
+                 worktree's workflow session, else the project's session.
+  --focus        make the station its session's active tab (for a review the user just
+                 asked to open; agents never pass it).
 EOF
     exit 1
 }
@@ -40,6 +45,8 @@ keep_comments=""
 ship=false
 author_env=""
 queue=false
+session=""
+focus=false
 while [[ "${1:-}" == --* ]]; do
     case "$1" in
         --server) server=true ;;
@@ -49,6 +56,8 @@ while [[ "${1:-}" == --* ]]; do
         --ship) ship=true ;;
         --author) author_env="REVIEW_AUTHOR=1 " ;;
         --queue) queue=true ;;
+        --session) session="$2"; shift ;;
+        --focus) focus=true ;;
         --brief) brief=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift ;;
         *) usage ;;
     esac
@@ -85,29 +94,44 @@ else
 fi
 comments_file="/tmp/revise-${short}.md"
 verdict_file="/tmp/revise-${short}.verdict"
-signal="revise-${short}"
+done_file="/tmp/revise-${short}.done"
+
+# The review block of an open station: this worktree's, or any state's with this id
+station_block() {
+    local f b
+    b=$(workflow_state_get "$worktree_dir" .blocks.review)
+    [ -n "$b" ] && rex_block_exists "$b" && { echo "$b"; return 0; }
+    for f in "$workflow_state_root"/*/state.json; do
+        [ -f "$f" ] || continue
+        b=$(jq -r --arg n "$short" 'select(.review.id == $n) | .blocks.review // empty' "$f" 2>/dev/null)
+        [ -n "$b" ] && rex_block_exists "$b" && { echo "$b"; return 0; }
+    done
+    return 0
+}
+
+open_block=$(station_block)
 if [ "$review" = true ]; then
-    open_station=$(tmux list-windows -a -F '#{@review}|#{session_name}:#{window_name}' 2>/dev/null \
-        | awk -F'|' -v n="$short" '$1 == n { print $2; exit }')
-    if [ -n "$open_station" ]; then
-        echo "A station for $short is already open ($open_station); leaving it and its comments as they are."
+    if [ -n "$open_block" ]; then
+        [ "$focus" = true ] && rex focus -s "$open_block" "$(rex_block_window "$open_block")" > /dev/null 2>&1 || true
+        echo "A station for $short is already open (block $open_block); leaving it and its comments as they are."
         exit 0
     fi
-    rm -f "$comments_file" "$verdict_file"
+    rm -f "$comments_file" "$verdict_file" "$done_file"
 fi
 
-if [ -n "${TMUX:-}" ]; then
-    session=$(tmux display-message -p '#S')
-else
-    # Started from refocus: open beside the asker's session so the verdict can resume it
-    session=$(session_for_path "$worktree_dir")
-    session="${session:-review-$short}"
-    tmux has-session -t "=$session" 2>/dev/null || tmux new-session -d -s "$session" -c "$worktree_dir"
+# Beside the asker's tab when it has one, so the verdict can resume it
+if [ -z "$session" ]; then
+    session=$(workflow_state_get "$worktree_dir" .session_id)
+    rex session inspect "$session" --json > /dev/null 2>&1 || session=""
+    session="${session:-$(rex_ensure_session "$(project_session_label "$worktree_dir")" "$worktree_dir")}"
 fi
+session=$(rex session inspect "$session" --json | jq -er '.session_id')
+[ -n "$(workflow_state_get "$worktree_dir" .session_id)" ] || workflow_state_set "$worktree_dir" .session_id "$session"
 
 yml="$worktree_dir/.workflow.yml"
 url=""
 server_note=""
+server_cmd=""
 if [ "$server" = true ] && [ -f "$yml" ]; then
     server_cmd=$(yq eval '.worktree.server // ""' "$yml")
     if [ -z "$server_cmd" ]; then
@@ -149,73 +173,93 @@ if [ "$server" = true ] && [ -f "$yml" ]; then
                 # Read from the main checkout; a worktree's copy is a snapshot from when it was made
                 repo_dir=$(dirname "$(git -C "$worktree_dir" rev-parse --path-format=absolute --git-common-dir)")
                 server_fix=$(yq eval '.worktree.server_fix // ""' "$repo_dir/.workflow.yml" 2>/dev/null || true)
-                restart="$(printf '%q --server-only %q' "$(cd "$(dirname "$0")" && pwd)/review-station" "$target")"
+                restart="$(printf '%q --server-only %q' "$tasks_dir/review-station" "$target")"
                 if [ -n "$server_fix" ]; then
                     refocus add "$check_out" --command "$server_fix && $restart" --dir "$repo_dir" \
-                        --next "Runs the fix, then restarts the server (the review window and verdict files are untouched)" \
+                        --next "Runs the fix, then restarts the server (the review tab and verdict files are untouched)" \
                         --tag "from:review-station" > /dev/null 2>&1 || true
                 else
                     refocus add "$check_out" \
-                        --next "Then from $repo_dir: review-station --server-only $target (the review window and verdict files are untouched)" \
+                        --next "Then from $repo_dir: review-station --server-only $target (the review tab and verdict files are untouched)" \
                         --tag "from:review-station" > /dev/null 2>&1 || true
                 fi
             fi
-        fi
-    fi
-    if [ -n "$server_cmd" ]; then
-        # Restart on this worktree's port: stops a server a closed session left behind
-        # and clears its stale overmind socket
-        park-session "$worktree_dir" 2>/dev/null || true
-        server_window=$(tmux new-window -d -t "=$session" -n "server-$short" -c "$worktree_dir" -P -F '#{window_id}')
-        sleep 0.3
-        # A separate export statement: a VAR=x prefix would only apply to the first
-        # command of the server pipeline, and it runs after mise set the worktree's names
-        tmux send-keys -t "$server_window" "${env_prefix:+export $env_prefix; }$server_cmd" C-m
-        url_template=$(yq eval '.worktree.url // ""' "$yml")
-        if [ -n "$url_template" ]; then
-            url=$(cd "$worktree_dir" && { command -v mise > /dev/null && eval "$(mise env -s bash 2>/dev/null)"; eval "echo \"$url_template\""; })
-        fi
-        if [ -n "$env_prefix" ]; then
-            server_note="server booting in window server-$short on the main checkout's databases"
-        else
-            server_note="server booting in window server-$short on this worktree's databases"
         fi
     fi
 elif [ "$server" = true ]; then
     server_note="No .workflow.yml in the worktree; no server started"
 fi
 
-# Windows get a login shell so mise exports the worktree's env before the command runs.
-# Always -d: the reviewer picks the window; never switch their client.
+# Tabs and panes are login shells so mise exports the worktree's env before a command runs.
+# Never focused unless the user asked (--focus): the reviewer picks the tab.
+review_block=""
 if [ "$review" = true ]; then
-    review_window=$(tmux new-window -d -t "=$session" -n "review-$short" -c "$worktree_dir" -P -F '#{window_id}')
-    # Marks the window as a review awaiting a verdict; the window closes once the
-    # verdict is recorded, so its presence is the state.
-    tmux set-option -w -t "$review_window" @recon_activity review
-    tmux set-option -w -t "$review_window" @review "$short"
-    tmux set-option -w -t "$review_window" @review_target "$target"
-    [ -n "$brief" ] && tmux set-option -w -t "$review_window" @review_brief "$brief"
-    sleep 0.3
-    # `; exit` closes the window once the verdict is recorded
+    review_block=$(rex window new -s "$session" "review-$short" -c "$worktree_dir" --focus="$focus" --json | jq -er '.block_ids[0]')
+    # The block's presence is the state: review-station-run clears it with the verdict
+    workflow_state_set "$worktree_dir" .blocks.review "$review_block"
+    workflow_state_set "$worktree_dir" .review ""
+    workflow_state_set "$worktree_dir" .review.id "$short"
+    workflow_state_set "$worktree_dir" .review.target "$target"
+    workflow_state_set "$worktree_dir" .review.brief "$brief"
+    [ -n "$author_env" ] && workflow_state_set "$worktree_dir" .review.author 1
+    open_block="$review_block"
+fi
+
+if [ -n "$server_cmd" ]; then
+    # Restart on this worktree's port: stops a server a closed tab left behind
+    # and clears its stale overmind socket
+    park-session "$worktree_dir" 2>/dev/null || true
+    server_block=$(workflow_state_get "$worktree_dir" .blocks.server)
+    if [ -n "$server_block" ] && rex_block_exists "$server_block"; then
+        rex_keys "$server_block" ctrl+c
+        for _ in $(seq 1 20); do rex_at_shell "$server_block" && break; sleep 0.5; done
+        server_where="the station's server pane"
+    elif [ -n "$open_block" ]; then
+        server_block=$(rex_split "$open_block" below server "$worktree_dir" 30)
+        server_where="the station's server pane"
+    else
+        server_block=$(rex_new_tab "$session" "server-$short" "$worktree_dir")
+        server_where="tab server-$short"
+    fi
+    # A separate export statement: a VAR=x prefix would only apply to the first
+    # command of the server pipeline, and it runs after mise set the worktree's names
+    server_line="${env_prefix:+export $env_prefix; }$server_cmd"
+    workflow_state_set "$worktree_dir" .blocks.server "$server_block"
+    workflow_state_set "$worktree_dir" .commands.server "$server_line"
+    rex_type "$server_block" "$server_line"
+    url_template=$(yq eval '.worktree.url // ""' "$yml")
+    if [ -n "$url_template" ]; then
+        url=$(cd "$worktree_dir" && { command -v mise > /dev/null && eval "$(mise env -s bash 2>/dev/null)"; eval "echo \"$url_template\""; })
+    fi
+    if [ -n "$env_prefix" ]; then
+        server_note="server booting in $server_where on the main checkout's databases"
+    else
+        server_note="server booting in $server_where on this worktree's databases"
+    fi
+fi
+
+if [ "$review" = true ]; then
     ship_env=""
     if [ "$ship" = true ]; then
         if [[ "$target" =~ /pull/([0-9]+) ]]; then
             ship_env="REVIEW_SHIP_PR=${BASH_REMATCH[1]} "
-            tmux set-option -w -t "$review_window" @review_ship 1
+            workflow_state_set "$worktree_dir" .review.ship 1
         else
             echo "--ship needs a PR URL; ignoring it for $target" >&2
         fi
     fi
-    [ -n "$author_env" ] && tmux set-option -w -t "$review_window" @review_author 1
-    tmux send-keys -t "$review_window" "${ship_env}${author_env}${keep_comments}review-station-run '$comments_file' '$verdict_file' '$signal' '$brief' '$short'; exit" C-m
+    # `; exit` closes the review pane once the verdict is recorded
+    review_line="${ship_env}${author_env}${keep_comments}$(printf '%q ' "$tasks_dir/review-station-run" "$comments_file" "$verdict_file" "$done_file" "$brief" "$short")"
+    workflow_state_set "$worktree_dir" .commands.review "$review_line"
+    rex_type "$review_block" "${review_line}; exit"
 fi
 
 echo "Worktree:  $worktree_dir"
 if [ "$review" = true ]; then
     echo "Comments:  $comments_file  (written when revise exits)"
     echo "Verdict:   $verdict_file  (verdict: approve | request-changes | none)"
-    echo "Signal:    tmux wait-for $signal  (fires when the verdict is recorded; scripts only)"
-    echo "If you own the PR: do not block on the signal. Keep watching the PR (rebase, CI, comments) and read the verdict file on your next cycle."
+    echo "Done:      $done_file  (created once the verdict is recorded; scripts: wait-for-file $done_file)"
+    echo "If you own the PR: do not block on it. Keep watching the PR (rebase, CI, comments) and read the verdict file on your next cycle."
 fi
 [ -n "$url" ] && echo "URL:       $url"
 [ -n "$server_note" ] && echo "Server:    $server_note"

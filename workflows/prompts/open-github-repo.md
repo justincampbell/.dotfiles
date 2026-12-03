@@ -2,7 +2,7 @@
 model: opus
 setup_tasks:
   - "./workflows/tasks/ensure-github-clone {{arg1}}"
-tmux_windows:
+windows:
   - name: ai
     command: "{{ai_cli}}"
 ---

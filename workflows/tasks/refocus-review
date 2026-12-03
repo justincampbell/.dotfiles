@@ -1,28 +1,45 @@
 #!/bin/bash
-# refocus's `review` command: switches to the review station for the item's PR.
-# When none is open it builds one in a tmux popup, so the worktree setup and any
-# failure are visible, then switches there. Unlike agent-launched stations, the
-# reviewer asked for this one, so it switches their client and brings the terminal forward.
+# refocus's `review` command: focuses the review station for the item's PR.
+# When none is open it builds one from a tab, so the worktree setup and any failure
+# are visible. Unlike agent-launched stations, the reviewer asked for this one, so
+# the station becomes the active tab of its session and the app is asked to show it.
+# Tabs open in the session of the pane refocus runs in, else in a "refocus" session.
 # Usage: refocus-review              (reads REFOCUS_ITEM_* from refocus)
-#        refocus-review --in-popup <brief> <url> <short> <client>   (internal)
+#        refocus-review --in-tab <brief> <url> [station flags...]   (internal)
 
 set -euo pipefail
-export PATH="$(cd "$(dirname "$0")" && pwd):$HOME/.dotfiles/bin:$PATH"
+tasks_dir="$(cd "$(dirname "$0")" && pwd)"
+export PATH="$tasks_dir:$HOME/.dotfiles/bin:$PATH"
 source "$(dirname "$0")/../shared.sh"
 
-station_window() {
-    tmux list-windows -a -F '#{@review}|#{window_id}' 2>/dev/null \
-        | awk -F'|' -v n="$1" '$1 == n { print $2; exit }'
+station_block() {
+    local f b
+    for f in "$workflow_state_root"/*/state.json; do
+        [ -f "$f" ] || continue
+        b=$(jq -r --arg n "$1" 'select(.review.id == $n) | .blocks.review // empty' "$f" 2>/dev/null)
+        [ -n "$b" ] && rex_block_exists "$b" && { echo "$b"; return 0; }
+    done
+    return 0
 }
 
-if [ "${1:-}" = --in-popup ]; then
-    brief="$2" url="$3" short="$4" client="$5"
-    shift 5
-    echo "Opening the review station for #$short"
+# The reviewer asked for this station, so bring its tab into view. The app switch is a
+# client action, which needs Rex's Remote Control: best effort, never required.
+show_station() {
+    local window session
+    window=$(rex_block_window "$1")
+    [ -n "$window" ] || return 0
+    rex focus -s "$1" "$window" > /dev/null 2>&1 || true
+    session=$(rex session inspect "$1" --json 2>/dev/null | jq -r '.session_id // empty')
+    [ -n "$session" ] && rex do session.select session_id="$session" window_id="$window" > /dev/null 2>&1 || true
+}
+
+if [ "${1:-}" = --in-tab ]; then
+    brief="$2" url="$3"
+    shift 3
+    echo "Opening the review station for $url"
     echo
-    # Unset so the station opens in the asker's session or its own, not the client's
-    if env -u TMUX -u TMUX_PANE review-station "$@" --brief "$brief" "$url" && window=$(station_window "$short") && [ -n "$window" ]; then
-        tmux switch-client -c "$client" -t "$window"
+    if review-station --session "$REX_BLOCK" --focus "$@" --brief "$brief" "$url"; then
+        [[ "$url" =~ /pull/([0-9]+) ]] && block=$(station_block "${BASH_REMATCH[1]}") && [ -n "$block" ] && show_station "$block"
         exit 0
     fi
     echo
@@ -34,14 +51,8 @@ log="${TMPDIR:-/tmp}/refocus-review.log"
 exec >> "$log" 2>&1
 echo "--- $(date '+%F %T') ${REFOCUS_ITEM_ID:-?} ${REFOCUS_ITEM_URL:-}"
 
-# The TUI may run outside tmux, so name the client: the most recently active one
-client_line=$(tmux list-clients -F '#{client_activity} #{client_name} #{client_pid}' | sort -rn | head -1)
-[ -n "$client_line" ] || { echo "no tmux client attached" >&2; exit 1; }
-read -r _ client client_pid <<< "$client_line"
-
 fail() {
     echo "$1" >&2
-    tmux display-message -c "$client" -d 5000 "refocus review: $1"
     exit 1
 }
 
@@ -81,22 +92,19 @@ else
     short="$REFOCUS_ITEM_ID"
 fi
 
-# Bring the Mac app hosting that client to the front: first .app up its process tree
-pid="$client_pid"
-while [ -n "$pid" ] && [ "$pid" != 1 ]; do
-    comm=$(ps -o comm= -p "$pid")
-    if [[ "$comm" == *.app/* ]]; then
-        open -a "${comm%%.app/*}.app"
-        break
-    fi
-    pid=$(ps -o ppid= -p "$pid" | tr -d ' ')
-done
-
-window=$(station_window "$short")
-if [ -n "$window" ]; then
-    tmux switch-client -c "$client" -t "$window"
+block=$(station_block "$short")
+if [ -n "$block" ]; then
+    show_station "$block"
+    echo "showed the open station for $short ($block)"
     exit 0
 fi
+
+if [ -n "${REX_BLOCK:-}" ] && rex_block_exists "$REX_BLOCK"; then
+    session="$REX_BLOCK"
+else
+    session=$(rex_ensure_session refocus "$HOME")
+fi
+session=$(rex session inspect "$session" --json | jq -er '.session_id')
 
 brief="${TMPDIR:-/tmp}/refocus-review-$REFOCUS_ITEM_ID.md"
 {
@@ -109,19 +117,25 @@ brief="${TMPDIR:-/tmp}/refocus-review-$REFOCUS_ITEM_ID.md"
     fi
 } > "$brief"
 
-# No PR: revise reviews the attached patch in a window of the client's session, no
-# worktree; the verdict and comments answer the item, and its asker hears that
+# No PR: revise reviews the attached patch in a tab, no worktree; the verdict and
+# comments answer the item, and its asker hears that
 if [ -n "$diff_file" ]; then
-    session=$(tmux display-message -c "$client" -p '#{session_name}')
-    # The command, not send-keys: a fresh shell can drop keys typed before it is ready
-    window=$(tmux new-window -t "=$session:" -n "review-$short" -c "${REFOCUS_ITEM_DIR:-$HOME}" \
-        -e "PATH=$PATH" -e "REVIEW_DIFF=$diff_file" -P -F '#{window_id}' \
-        "$(printf '%q ' "$(dirname "$0")/review-station-run" "/tmp/revise-$short.md" "/tmp/revise-$short.verdict" "revise-$short" "$brief" "")")
-    tmux set-option -w -t "$window" @recon_activity review
-    tmux set-option -w -t "$window" @review "$short"
-    tmux set-option -w -t "$window" @review_target "$REFOCUS_ITEM_ID"
-    tmux set-option -w -t "$window" @review_brief "$brief"
-    tmux switch-client -c "$client" -t "$window"
+    dir="${REFOCUS_ITEM_DIR:-$HOME}"
+    [ -d "$dir" ] || dir="$HOME"
+    key="review:$REFOCUS_ITEM_ID"
+    block=$(rex window new -s "$session" "review-$short" -c "$dir" --json | jq -er '.block_ids[0]')
+    line="REVIEW_DIFF=$(printf '%q' "$diff_file") $(printf '%q ' "$tasks_dir/review-station-run" "/tmp/revise-$short.md" "/tmp/revise-$short.verdict" "/tmp/revise-$short.done" "$brief" "")"
+    rm -f "/tmp/revise-$short.md" "/tmp/revise-$short.verdict" "/tmp/revise-$short.done"
+    workflow_state_set "$key" .dir "$(cd "$dir" && pwd -P)"
+    workflow_state_set "$key" .session_id "$session"
+    workflow_state_set "$key" .blocks.review "$block"
+    workflow_state_set "$key" .commands.review "$line"
+    workflow_state_set "$key" .review.id "$short"
+    workflow_state_set "$key" .review.target "$REFOCUS_ITEM_ID"
+    workflow_state_set "$key" .review.brief "$brief"
+    rex_type "$block" "$line; exit"
+    show_station "$block"
+    echo "opened review-$short in $session"
     exit 0
 fi
 
@@ -137,7 +151,7 @@ for tag in ${tags[@]+"${tags[@]}"}; do
     esac
 done
 
-popup_flags=(-c "$client" -E -w 80% -h 80% -T " review #$short ")
-add_popup_theme
-tmux display-popup "${popup_flags[@]}" \
-    "$(printf '%q ' "$0" --in-popup "$brief" "$url" "$short" "$client" ${station_flags[@]+"${station_flags[@]}"})"
+# The builder tab exits once the station's own tab is open and focused
+block=$(rex_new_tab "$session" "open-review-$short" "${REFOCUS_ITEM_DIR:-$HOME}")
+rex_type "$block" "$(printf '%q ' "$tasks_dir/refocus-review" --in-tab "$brief" "$url" ${station_flags[@]+"${station_flags[@]}"}); exit"
+echo "building the station for $short in $session ($block)"

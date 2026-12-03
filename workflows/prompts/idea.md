@@ -1,10 +1,8 @@
 ---
 model: opus
-tmux_windows:
+windows:
   - name: ai
     command: "{{ai_cli}}"
-  - name: rename
-    command: "rename-tmux-session && exit"
 ---
 You're going to explore an idea:
 

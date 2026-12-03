@@ -1,11 +1,14 @@
 #!/bin/bash
-# Start a planning session for a Shortcut epic or objective, or the Assistant (a Claude in the
-# vault with no entity, always the first window)
-# Usage: start-planning [--detached] <shortcut-epic-or-objective-url|assistant>
+# Start a planning tab for a Shortcut epic or objective, or the Assistant (a Claude in the
+# vault with no entity), in the Planning Rex session
+# Usage: start-planning [--name NAME] <shortcut-epic-or-objective-url|assistant>
+#        start-planning --suggest-name <url|assistant>   JSON {remembered, suggestion} for
+#                                                       Claude's --name; starts nothing
+# Without --name, a new entity's name is asked on a tty, else the suggestion is used.
 
 set -euo pipefail
 
-# Set up PATH for non-interactive context (display-popup)
+# Set up PATH for non-interactive context (menu actions)
 export PATH="$HOME/.dotfiles/bin:$HOME/.dotfiles/workflows/tasks:$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 # Source machine-local env (WORKFLOW_PLANNING_DIR, etc.) — env-only file, safe in
@@ -14,44 +17,75 @@ export PATH="$HOME/.dotfiles/bin:$HOME/.dotfiles/workflows/tasks:$HOME/.local/bi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$SCRIPT_DIR/../shared.sh"
+source "$SCRIPT_DIR/../layout.sh"
 
-detached=false
-[ "${1:-}" = "--detached" ] && { detached=true; shift; }
-url="${1:-}"
-
-if [ -z "$url" ]; then
-    echo "Usage: $0 [--detached] <shortcut-epic-or-objective-url|assistant>" >&2
+usage() {
+    echo "Usage: $0 [--name NAME | --suggest-name] <shortcut-epic-or-objective-url|assistant>" >&2
     exit 1
-fi
+}
 
-planning_dir="${WORKFLOW_PLANNING_DIR:-$HOME/Code/huntresslabs/Planning}"
+given_name="" suggest=false
+while [[ "${1:-}" == --* ]]; do
+    case "$1" in
+        # Nothing here moves the user's view, so --detached is accepted for old callers only
+        --detached) shift ;;
+        --name) given_name="${2:-}"; shift 2 ;;
+        --suggest-name) suggest=true; shift ;;
+        *) usage ;;
+    esac
+done
+url="${1:-}"
+[ -n "$url" ] || usage
 
-switch_to_planning() {
-    if [ "$detached" = true ]; then
-        :
-    elif [ -n "${TMUX:-}" ]; then
-        tmux switch-client -t "$session_name"
+# For --suggest-name: what the picker needs to decide whether to ask for Claude's --name.
+# Usage: print_name_suggestion <key> <suggestion> <state-key>
+print_name_suggestion() {
+    local open=false
+    [ -n "$(ai_block_for "$3")" ] && open=true
+    jq -nc --arg r "$(remembered_claude_session_name "$1")" --arg s "$2" --argjson o "$open" \
+        '{remembered: $r, suggestion: $s, open: $o}'
+    exit 0
+}
+
+# Claude's --name for a key: --name (remembered for next time), else claude_session_name.
+# Usage: planning_claude_name <key> <suggestion> <label>
+planning_claude_name() {
+    if [ -n "$given_name" ]; then
+        [ "$given_name" = "$(remembered_claude_session_name "$1")" ] || remember_claude_session_name "$1" "$given_name"
+        echo "$given_name"
     else
-        tmux attach-session -t "$session_name"
+        claude_session_name "$@"
     fi
 }
 
+planning_dir="${WORKFLOW_PLANNING_DIR:-$HOME/Code/huntresslabs/Planning}"
+
+# Open an unlabeled Claude tab (Rex shows its --name) in the Planning session and print its block.
+# planning_entity is the key claude_session_name remembers the --name under.
+# Usage: open_planning_tab <state-key> <planning-entity> <ai-cli> <command>
+open_planning_tab() {
+    local key="$1" entity="$2" cli="$3" command="$4" session_id block
+    session_id=$(ensure_planning_session "$planning_dir")
+    block=$(open_layout_tab "$session_id" "" "$planning_dir" "$key" '[{"name": "ai"}]')
+    workflow_state_set "$key" .planning_entity "$entity"
+    workflow_state_set "$key" .workflow_cli "$cli"
+    workflow_state_set "$key" .status running
+    type_window_command "$key" ai "$command"
+    # Callers exit before the warning shows; HUP must not take the watcher with them
+    ( trap '' HUP; accept_refocus_channel_warning "$block" ) > /dev/null 2>&1 &
+    echo "$block"
+}
+
 if [ "$url" = assistant ]; then
-    session_name=$(ensure_planning_session "$planning_dir")
-    existing_window=$(tmux list-windows -t "=$session_name:" -F '#{window_id}:#{@planning-entity}' \
-        | grep ":assistant$" | cut -d: -f1 || true)
-    if [ -n "$existing_window" ]; then
-        echo "Assistant window already exists" >&2
-        [ "$detached" = true ] || tmux select-window -t "$existing_window"
-    else
-        claude_name=$(claude_session_name assistant Assistant Assistant)
-        window_target=$(tmux new-window -b -t "=$session_name:^" -n "$claude_name" -c "$planning_dir" -P -F '#{window_id}')
-        tmux set -w -t "$window_target" @planning-entity assistant
-        sleep 0.3
-        tmux send-keys -t "$window_target" "${WORKFLOW_AI_CLI:-claude} --name $(printf '%q' "$claude_name") --dangerously-load-development-channels plugin:refocus@refocus" C-m
-        ( trap '' HUP; accept_refocus_channel_warning "$window_target" ) > /dev/null 2>&1 &
+    key="planning:assistant"
+    [ "$suggest" = true ] && print_name_suggestion assistant Assistant "$key"
+    if [ -n "$(ai_block_for "$key")" ]; then
+        echo "Assistant tab already exists" >&2
+        exit 0
     fi
-    switch_to_planning
+    claude_name=$(planning_claude_name assistant Assistant Assistant)
+    ai_cli="${WORKFLOW_AI_CLI:-claude} --name $(printf '%q' "$claude_name") --dangerously-load-development-channels plugin:refocus@refocus"
+    open_planning_tab "$key" assistant "$ai_cli" "$ai_cli" > /dev/null
     exit 0
 fi
 
@@ -67,21 +101,30 @@ else
     exit 1
 fi
 
-# Fetch entity name from Shortcut for window naming
-if [ "$entity_type" = "epic" ]; then
-    entity_name=$(short api "/epics/${entity_id}" 2>/dev/null | jq -r '.name // empty')
+key="planning:$entity_type/$entity_id"
+entity_key="${entity_type}-${entity_id}"
+if [ "$suggest" = false ] && [ -n "$(ai_block_for "$key")" ]; then
+    echo "Tab for $entity_key already exists" >&2
+    exit 0
+fi
+
+# Fetch entity name from Shortcut for the default Claude name
+if [ "$suggest" = true ] && [ -n "$(remembered_claude_session_name "$entity_key")" ]; then
+    print_name_suggestion "$entity_key" "" "$key"
+elif [ "$entity_type" = "epic" ]; then
+    entity_name=$(short api "/epics/${entity_id}" 2>/dev/null | jq -r '.name // empty' || true)
 elif [ "$entity_type" = "objective" ]; then
-    entity_name=$(short api "/milestones/${entity_id}" 2>/dev/null | jq -r '.name // empty')
+    entity_name=$(short api "/milestones/${entity_id}" 2>/dev/null | jq -r '.name // empty' || true)
 fi
 
-# Generate short window name using humanize-git-branch logic (hyphens for tmux compatibility)
 if [ -n "${entity_name:-}" ]; then
-    window_name=$(humanize-git-branch "$(slugify_branch_name "$entity_name")" | tr ' ' '-')
+    default_name=$(humanize-git-branch "$(slugify_branch_name "$entity_name")" | tr ' ' '-')
 else
-    window_name="${entity_type}-${entity_id}"
+    default_name="${entity_type}-${entity_id}"
 fi
+[ "$suggest" = true ] && print_name_suggestion "$entity_key" "$default_name" "$key"
 
-echo "Planning ${entity_type} ${entity_id} (${window_name})..." >&2
+echo "Planning ${entity_type} ${entity_id} (${default_name})..." >&2
 
 # Ensure planning repo exists
 mkdir -p "$planning_dir"
@@ -98,63 +141,29 @@ if [ -z "$entity_dir" ]; then
     mkdir -p "$planning_dir/$kind_dir/${entity_id}${slug:+-$slug}"
 fi
 
-# Build the prompt
-system_prompt="$SCRIPT_DIR/../prompts/_system.md"
+# The prompt sits beside the tab's state, so tabs started together never read each other's
 workflow_prompt="$SCRIPT_DIR/../prompts/start-planning.md"
+prompt_path="$(dirname "$(workflow_state_file "$key")")/prompt.md"
+mkdir -p "$(dirname "$prompt_path")"
 available_tasks=$(list_available_tasks)
-tasks_file="/tmp/planning-tasks-$$"
-echo "$available_tasks" > "$tasks_file"
-
-processed_prompt="/tmp/planning-prompt-$$"
 {
     while IFS= read -r line; do
         if [[ "$line" == *"{{available_tasks}}"* ]]; then
-            cat "$tasks_file"
+            printf '%s\n' "$available_tasks"
         else
             echo "$line"
         fi
-    done < "$system_prompt"
-    cat "$workflow_prompt"
-} | sed "s|{{arg1}}|${url}|g" > "$processed_prompt"
+    done < "$SCRIPT_DIR/../prompts/_system.md"
+    awk '/^---$/{if(++c==2) f=1; next} f' "$workflow_prompt"
+} | sed "s|{{arg1}}|${url}|g" > "$prompt_path"
 
-trap "rm -f '$tasks_file'" EXIT
-
-# Copy prompt to planning dir (avoids shell escaping issues with tmux send-keys)
-cp "$processed_prompt" "$planning_dir/.workflow-prompt"
-rm -f "$processed_prompt"
-
-session_name=$(ensure_planning_session "$planning_dir")
-
-# Check if a window for this entity already exists. Keyed on a window option rather
-# than the window name, because the planning agent renames the window to the entity's
-# full name once it has fetched the data (see Planning/CLAUDE.md).
-entity_key="${entity_type}-${entity_id}"
-existing_window=$(tmux list-windows -t "$session_name" -F '#{window_index}:#{@planning-entity}' \
-    | grep ":${entity_key}$" | cut -d: -f1 || true)
-
-if [ -n "$existing_window" ]; then
-    echo "Window for $entity_key already exists" >&2
-    [ "$detached" = true ] || tmux select-window -t "$session_name:$existing_window"
-else
-    # Create new window for this entity
-    claude_name=$(claude_session_name "$entity_key" "$window_name" "${entity_name:-$entity_key}")
-    echo "Creating window $claude_name..." >&2
-    window_target=$(tmux new-window -t "$session_name" -n "$claude_name" -c "$planning_dir" -P -F '#{window_id}')
-
-    tmux set -w -t "$window_target" @planning-entity "$entity_key"
-
-    # Start AI CLI with the prompt (read from file to avoid escaping issues)
-    model=$(parse_frontmatter "$workflow_prompt" "model")
-    effort=$(parse_frontmatter "$workflow_prompt" "effort")
-    ai_cli="${WORKFLOW_AI_CLI:-claude} --model '${model:-default}'"
-    [ -n "$effort" ] && ai_cli="$ai_cli --effort '$effort'"
-    ai_cli="$ai_cli --name $(printf '%q' "$claude_name") --dangerously-load-development-channels plugin:refocus@refocus"
-    sleep 0.3
-    tmux send-keys -t "$window_target" "$ai_cli -- \"\$(cat .workflow-prompt)\"" C-m
-    # Popups and morning exit before the warning shows; HUP must not take the watcher with them
-    ( trap '' HUP; accept_refocus_channel_warning "$window_target" ) > /dev/null 2>&1 &
-fi
-
-switch_to_planning
+claude_name=$(planning_claude_name "$entity_key" "$default_name" "${entity_name:-$entity_key}")
+echo "Starting $claude_name..." >&2
+model=$(parse_frontmatter "$workflow_prompt" "model")
+effort=$(parse_frontmatter "$workflow_prompt" "effort")
+ai_cli="${WORKFLOW_AI_CLI:-claude} --model '${model:-default}'"
+[ -n "$effort" ] && ai_cli="$ai_cli --effort '$effort'"
+ai_cli="$ai_cli --name $(printf '%q' "$claude_name") --dangerously-load-development-channels plugin:refocus@refocus"
+open_planning_tab "$key" "$entity_key" "$ai_cli" "$ai_cli -- \"\$(cat $(printf '%q' "$prompt_path"))\"" > /dev/null
 
 echo "Started planning session for ${entity_type} ${entity_id}" >&2

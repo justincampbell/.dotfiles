@@ -3,7 +3,7 @@
 #
 # Usage: sweep-worktrees [--apply] [--age DAYS] [repo-dir]
 #
-# Dry run by default. A worktree is stale when no tmux session lives in it and
+# Dry run by default. A worktree is stale when no workflow pane is open in it and
 # its branch has no open PR: the remote branch is gone (merged or closed), or it
 # was never pushed / merged without a delete and nothing touched it for --age
 # days (14). Removal goes through cleanup-git-worktree so each repo's teardown
@@ -40,8 +40,18 @@ age_secs=$((age_days * 86400))
 work=$(mktemp -d -t sweep-worktrees.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 
-tmux list-sessions -F "#{session_path}${TAB}#{session_name}" 2>/dev/null > "$work/sessions" || true
-session_for() { awk -F"$TAB" -v p="$1" '$1 == p { print $2; exit }' "$work/sessions"; }
+source "$SCRIPT_DIR/../shared.sh"
+# dir<TAB>pane name for every workflow pane still open (ai, review, server, ...)
+for f in "$workflow_state_root"/*/state.json; do
+    [ -f "$f" ] && jq -r 'select(.status != "done") | .dir as $d | (.blocks // {}) | to_entries[] | [$d, .key, .value] | @tsv' "$f" 2>/dev/null
+done > "$work/state-blocks" || true
+rex block ls -A -q --short=false > "$work/live" 2>/dev/null || true
+awk -F"$TAB" 'NR == FNR { live[$1] = 1; next } live[$3] { print $1 "\t" $2 }' "$work/live" "$work/state-blocks" > "$work/sessions"
+session_for() {
+    local real
+    real=$(cd "$1" 2>/dev/null && pwd -P) || real="$1"
+    awk -F"$TAB" -v p="$real" '$1 == p { print $2; exit }' "$work/sessions"
+}
 
 echo "Fetching remote branch list..." >&2
 git -C "$repo" ls-remote --heads origin 2>/dev/null | awk '{ sub("refs/heads/", "", $2); print $2 }' > "$work/remote" || true
@@ -70,7 +80,7 @@ while read -r dir branch; do
     [ "$dir" != "$repo" ] || continue
     session=$(session_for "$dir")
     if [ -n "$session" ]; then
-        printf '%s\t%s\tlive session "%s"\n' "$dir" "$branch" "$session" >> "$work/kept"; continue
+        printf '%s\t%s\topen %s pane\n' "$dir" "$branch" "$session" >> "$work/kept"; continue
     fi
     if [ "$branch" != "(detached)" ] && has_open_pr "$branch"; then
         printf '%s\t%s\topen PR\n' "$dir" "$branch" >> "$work/kept"; continue

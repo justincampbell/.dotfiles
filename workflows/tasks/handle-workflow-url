@@ -1,56 +1,47 @@
 #!/bin/bash
 # Handle URLs by launching appropriate workflow
 # Usage: handle-workflow-url <url>
+#
+# Runs from refocus and other URL handlers with no terminal, so output goes to a tab in the
+# "background" Rex session, and questions to the Rex palette.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+MENU="$SCRIPT_DIR/../menu"
 
 # Source shared utilities
 source "$SCRIPT_DIR/../shared.sh"
 
-url="$1"
+url="${1:-}"
 
 if [ -z "$url" ]; then
     echo "Usage: $0 <url>" >&2
     exit 1
 fi
 
-# Models offered when picking one interactively, weakest to strongest so the
-# arrow keys read as "bump it up / down".
-WORKFLOW_MODELS=(haiku sonnet opus fable)
+q_url=$(printf '%q' "$url")
 
-# Emit a nested `display-menu` command string that asks for a model, then runs
-# the workflow in a popup. The prompt's own pinned model is preselected via -C,
-# so Enter keeps today's behaviour and the arrows move off it. Picking the
-# pinned entry passes no override, preserving the frontmatter value verbatim
-# (it may carry a [1m] suffix that the bare alias would drop).
-model_menu() {
-    local workflow="$1" url="$2" pinned pinned_idx=-1 start i model name env_prefix item menu
+# Launched from outside Rex (Shortcuts, a browser): bring the app forward to show what this opens.
+bring_rex_forward() {
+    [ -n "${REX_BLOCK:-}" ] || open -b com.superlogical.rex || true
+}
 
-    pinned=$(parse_frontmatter "$(workflow_prompt_file "$workflow")" "model" 2>/dev/null || true)
-    for i in "${!WORKFLOW_MODELS[@]}"; do
-        [[ -n "$pinned" && "$pinned" == *"${WORKFLOW_MODELS[$i]}"* ]] && pinned_idx=$i
-    done
+# Runs that only print output go to a tab in the "background" session.
+# Usage: popup <title> <task> [args...]
+popup() {
+    local title="$1" task="$2"
+    shift 2
+    bring_rex_forward
+    "$MENU" popup --background "$title" "$HOME" "$(printf '%q' "$SCRIPT_DIR/$task") $* && exit"
+}
 
-    # Unpinned (or pinned to something off this ladder): mark nothing, start on
-    # opus, and let every entry pass an explicit override.
-    start=$pinned_idx
-    [ "$start" -lt 0 ] && start=2
-
-    menu="display-menu -T \"Model\" -C $start"
-    for i in "${!WORKFLOW_MODELS[@]}"; do
-        model="${WORKFLOW_MODELS[$i]}"
-        name="$model"
-        env_prefix="WORKFLOW_MODEL=$model "
-        if [ "$i" -eq "$pinned_idx" ]; then
-            name="$model (pinned)"
-            env_prefix=""
-        fi
-        item="display-popup -E -w 80% -h 80% \\\"${env_prefix}bash $SCRIPT_DIR/launch-workflow $workflow '$url'\\\""
-        menu="$menu \"$name\" ${model:0:1} \"$item\""
-    done
-    echo "$menu"
+# A rex/init.lua action that asks questions in the palette; it waits on the answers, so
+# don't hold up the caller.
+# Usage: rex_action <action> <arg=value>...
+rex_action() {
+    bring_rex_forward
+    nohup rex do "$@" --timeout 15m > "${TMPDIR:-/tmp}/handle-workflow-url.log" 2>&1 < /dev/null &
 }
 
 # Determine which workflow to launch based on URL pattern
@@ -58,14 +49,13 @@ workflow_name=""
 
 case "$url" in
     *app.shortcut.com/*/epic/*|*app.shortcut.com/*/objective/*)
-        tmux display-popup -E -w 80% -h 80% \
-            "bash $SCRIPT_DIR/start-planning '$url'"
+        # Asks for a new entity's Claude name, then starts it
+        rex_action workflow_planning target="$url"
         exit 0
         ;;
 
     *calendar.google.com/*eventedit/*|*google.com/calendar/event*eid=*)
-        tmux display-popup -E -w 80% -h 80% \
-            "bash $SCRIPT_DIR/prepare-for-meeting '$url'"
+        popup "Meeting" prepare-for-meeting "$q_url"
         exit 0
         ;;
 
@@ -90,15 +80,8 @@ case "$url" in
         ;;
 
     *github.com/*/pull/*)
-        # Show mode selection menu — each item launches display-popup directly
-        # (run-shell has no client context, so it can't open popups).
-        # Modes that run a prompt chain into a model menu first; "just checkout"
-        # never reaches the AI, so asking for a model there is noise.
-        tmux display-menu -T "PR Review" \
-            "Review" r "$(model_menu review-github-pr "$url")" \
-            "Review (auto-approve)" a "$(model_menu review-github-pr-auto-approve "$url")" \
-            "Fix CI / address feedback" f "$(model_menu fix-github-pr "$url")" \
-            "Just checkout" c "display-popup -E -w 80% -h 80% \"bash $SCRIPT_DIR/launch-workflow --no-prompt review-github-pr '$url'\""
+        # Asks for the mode, then the model (modes that never reach the AI skip it)
+        rex_action workflow_pr url="$url"
         exit 0
         ;;
 
@@ -112,27 +95,14 @@ case "$url" in
         ;;
 esac
 
-# Determine tmux target for displaying popup
-if [ -n "${TMUX:-}" ]; then
-    popup_target=()
-else
-    active_session=$(tmux list-sessions -F '#{session_name}' 2>/dev/null | head -n 1)
-    if [ -z "$active_session" ]; then
-        echo "Error: No active tmux session found" >&2
-        exit 1
-    fi
-    popup_target=(-t "$active_session")
-fi
-
-# Workflows with a URL arg go through launch-workflow (sets up worktree, switches session)
+# Workflows with a URL arg go through launch-workflow (sets up the worktree and streams its output)
 # Others run directly
 case "$workflow_name" in
     start-shortcut-story|start-github-issue|review-github-pr|fix-datadog-error|handle-datadog-incident|open-github-repo)
-        # ${arr[@]+...} guard: bash 3.2 under set -u treats an empty array as unbound
-        tmux display-popup ${popup_target[@]+"${popup_target[@]}"} -E -w 80% -h 80% \
-            "bash $SCRIPT_DIR/launch-workflow '$workflow_name' '$url'"
+        popup "$workflow_name" launch-workflow "$workflow_name" "$q_url"
         ;;
     *)
+        bring_rex_forward
         "$SCRIPT_DIR/start-workflow" "$workflow_name"
         ;;
 esac

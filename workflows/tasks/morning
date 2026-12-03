@@ -1,8 +1,8 @@
 #!/bin/bash
 # Bring the day up after a reboot: the refocus queue in the Inbox session, the Assistant and a planning
-# window for every remembered epic/objective still open in Shortcut, whatever work/morning.sh adds (portal),
-# then the tools session. Sessions parked in wait-for-wake are only listed unless --parked restores them.
-# Idempotent: anything already running is left alone. Never switches the client.
+# tab for every remembered epic/objective still open in Shortcut, whatever work/morning.sh adds (portal),
+# then the tools session. Tabs parked in wait-for-wake are only listed unless --parked restores them.
+# Idempotent: anything already running is left alone. Never moves the user's view.
 # Usage: morning [--dry-run] [--parked]
 
 set -euo pipefail
@@ -12,6 +12,7 @@ export PATH="$HOME/.dotfiles/bin:$HOME/.dotfiles/workflows/tasks:$HOME/.local/bi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$SCRIPT_DIR/../shared.sh"
+source "$SCRIPT_DIR/../layout.sh"
 
 dry_run=false
 restore_parked=false
@@ -40,15 +41,26 @@ workspace="${WORKFLOW_SHORTCUT_WORKSPACE:-}"
 
 ensure_refocus() {
     say "Inbox"
-    if ! tmux has-session -t "=Inbox" 2>/dev/null; then
-        run tmux new-session -d -s Inbox -n refocus "refocus --watch"
+    local sid block
+    sid=$(rex_session_id Inbox)
+    if [ -n "$sid" ]; then
+        for block in $(rex block ls -s "$sid" --json | jq -r '.blocks[].block_id'); do
+            if [ "$(rex_foreground "$block")" = refocus ]; then
+                note "already watching"
+                return
+            fi
+        done
+    fi
+    if [ "$dry_run" = true ]; then
+        note "would open a refocus tab in Inbox running refocus --watch"
         return
     fi
-    if tmux list-panes -s -t "=Inbox" -F '#{pane_current_command}' | grep -qx refocus; then
-        note "already watching"
-        return
+    if [ -z "$sid" ]; then
+        block=$(rex new Inbox -c "$HOME" --window refocus --json | jq -er '.initial_windows[0].block_ids[0]')
+    else
+        block=$(rex_new_tab "$sid" refocus "$HOME")
     fi
-    run tmux new-window -d -t "=Inbox:" -n refocus "refocus --watch"
+    rex_type "$block" "refocus --watch" > /dev/null
 }
 
 entity_open() {
@@ -58,10 +70,10 @@ entity_open() {
     [ "$(jq -r '(.archived or .completed) | not' <<< "$json")" != false ]
 }
 
-start_planning_windows() {
+start_planning_tabs() {
     say "Planning"
     note "Assistant"
-    run start-planning --detached assistant || skipped+=("planning Assistant: start-planning failed")
+    run start-planning assistant || skipped+=("planning Assistant: start-planning failed")
     [ -n "$workspace" ] || { note "WORKFLOW_SHORTCUT_WORKSPACE is unset, skipping"; return; }
     local key type id name
     while IFS=$'\t' read -r key name; do
@@ -73,55 +85,52 @@ start_planning_windows() {
             continue
         fi
         note "$name"
-        run start-planning --detached "https://app.shortcut.com/$workspace/$type/$id" \
+        run start-planning "https://app.shortcut.com/$workspace/$type/$id" \
             || skipped+=("planning $name: start-planning failed")
     done < <(awk -F'\t' '{ last[$1] = $2; if (!seen[$1]++) order[++n] = $1 } END { for (i = 1; i <= n; i++) print order[i] "\t" last[order[i]] }' "$claude_session_names_file" 2>/dev/null)
 }
 
 start_tools() {
     say "Tools"
-    if tmux has-session -t "=tools" 2>/dev/null; then
-        note "already running"
-        return
-    fi
-    run load-tmux-session --detached tools
+    run load-session tools
 }
 
-# Sessions that were parked in wait-for-wake when the machine went down: same name,
-# an ai window parked again, and gh-watch reports what changed in between
+# Tabs that were parked in wait-for-wake when the machine went down: same session, an ai
+# pane parked again, and gh-watch reports what changed in between
 restore_parked_sessions() {
     say "Parked sessions"
-    local spec dir session
+    local spec dir key session tab sid block
     for spec in "$wake_state_root"/*/spec; do
         [ -f "$spec" ] || continue
         dir=$(jq -r .dir "$spec")
-        session=$(jq -r .session "$spec")
+        key=$(jq -r '.key // .dir' "$spec")
+        tab=$(jq -r '.tab // empty' "$spec")
         if [ ! -d "$dir" ]; then
             run rm -rf "$(dirname "$spec")"
             continue
         fi
-        if [ -n "$(session_for_path "$dir")" ]; then
-            note "$session: already open"
+        tab="${tab:-$(basename "$dir")}"
+        if [ -n "$(ai_block_for "$key")" ]; then
+            note "$tab: already open"
             continue
         fi
         if [ "$restore_parked" = false ]; then
-            note "$session: not restored (morning --parked)"
+            note "$tab: not restored (morning --parked)"
             continue
         fi
-        note "$session"
+        note "$tab"
         [ "$dry_run" = true ] && continue
-        tmux new-session -d -s "$session" -n ai -c "$dir"
-        local workflow; workflow=$(jq -r '.workflow // empty' "$spec")
-        [ -n "$workflow" ] && tmux set-option -t "=$session:" @workflow "$workflow"
-        tmux set-option -w -t "=$session:ai" @resume_cli "$(jq -r .resume_cli "$spec")"
-        tmux send-keys -t "=$session:ai" "$(printf '%q' "$SCRIPT_DIR/wait-for-wake") --restore" C-m
+        session=$(jq -r '.session // empty' "$spec")
+        sid=$(rex_ensure_session "${session:-$(project_session_label "$dir")}" "$dir")
+        block=$(open_layout_tab "$sid" "" "$dir" "$key" '[{"name": "ai"}]')
+        rex_type "$block" "$(printf '%q' "$SCRIPT_DIR/wait-for-wake") --restore" > /dev/null
     done
 }
 
 [ "$dry_run" = true ] && say "Dry run: nothing will be started"
 declare -F morning_before > /dev/null && morning_before
 ensure_refocus
-start_planning_windows
+start_planning_tabs
 restore_parked_sessions
 declare -F morning_after > /dev/null && morning_after
 start_tools

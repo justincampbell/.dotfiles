@@ -2,11 +2,9 @@
 model: opus
 setup_tasks:
   - "./workflows/tasks/ensure-github-clone $SHORTCUT_REPO_URL"
-tmux_windows:
+windows:
   - name: ai
     command: "{{ai_cli}}"
-  - name: rename
-    command: "rename-tmux-session && exit"
 ---
 
 You're going to fix a Datadog error: {{arg1}}

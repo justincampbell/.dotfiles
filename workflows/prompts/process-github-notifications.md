@@ -1,9 +1,9 @@
 ---
 model: opus
-tmux_session_name: notifications
+session: notifications
 setup_tasks:
   - "./workflows/tasks/ensure-github-clone $SHORTCUT_REPO_URL"
-tmux_windows:
+windows:
   - name: ai
     command: "{{ai_cli}}"
 ---

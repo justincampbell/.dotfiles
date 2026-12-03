@@ -1,0 +1,28 @@
+#!/bin/bash
+# Reruns a pane's original command (recorded by start-workflow) in this tab,
+# so a retried chore keeps its own ending, such as the `exit` that closes setup.
+# Usage: rerun-pane <pane-name>
+
+set -euo pipefail
+
+name="${1:-}"
+case "$name" in
+    ""|-h|--help)
+        echo "Usage: rerun-pane <pane-name>   (reruns the command start-workflow gave that pane)" >&2
+        exit 1 ;;
+esac
+
+source "$(dirname "$0")/../shared.sh"
+
+key=$(workflow_key_for_block || true)
+[ -n "$key" ] || { echo "This pane belongs to no workflow tab" >&2; exit 1; }
+block=$(workflow_state_get "$key" ".blocks[\"$name\"]")
+[ -n "$block" ] && rex_block_exists "$block" || { echo "No pane named $name in this tab" >&2; exit 1; }
+command=$(workflow_state_get "$key" ".commands[\"$name\"]")
+[ -n "$command" ] || { echo "Pane $name has no recorded command" >&2; exit 1; }
+
+rex_at_shell "$block" || { echo "Pane $name is still running something; not rerunning" >&2; exit 1; }
+
+rex_keys "$block" ctrl+u
+rex_type "$block" "$command"
+echo "Reran $name: $command"

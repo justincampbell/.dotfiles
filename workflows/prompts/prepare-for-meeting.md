@@ -1,6 +1,6 @@
 ---
 model: opus
-tmux_windows:
+windows:
   - name: ai
     command: "{{ai_cli}}"
 ---

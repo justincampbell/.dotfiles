@@ -1,17 +1,18 @@
 #!/bin/bash
-# refocus's `run` command: runs a run item's command in a tmux popup on the
-# most recently active client (interactive commands like `aws sso login` work), then tells
-# refocus how it went. With an asker, the result is the item's answer; with none,
-# success closes the item and failure puts it back with the exit status in next.
-# Usage: refocus-run              (reads REFOCUS_ITEM_* from refocus)
-#        refocus-run --in-popup   (internal; same env)
+# refocus's `run` command: runs a run item's command in a background tab (interactive
+# commands like `aws sso login` work there), then tells refocus how it went. With an
+# asker, the result is the item's answer; with none, success closes the item and
+# failure puts it back with the exit status in next.
+# The tab opens in the session of the pane refocus runs in, else in a "refocus" session.
+# Usage: refocus-run           (reads REFOCUS_ITEM_* from refocus)
+#        refocus-run --in-tab  (internal; same env)
 
 set -euo pipefail
-export PATH="$(cd "$(dirname "$0")" && pwd):$HOME/.dotfiles/bin:$PATH"
+tasks_dir="$(cd "$(dirname "$0")" && pwd)"
+export PATH="$tasks_dir:$HOME/.dotfiles/bin:$PATH"
 source "$(dirname "$0")/../shared.sh"
 
-if [ "${1:-}" = --in-popup ]; then
-    touch "${TMPDIR:-/tmp}/refocus-run-$REFOCUS_ITEM_ID.started"
+if [ "${1:-}" = --in-tab ]; then
     cd "${REFOCUS_ITEM_DIR:-$HOME}" 2>/dev/null || cd "$HOME"
     out="${TMPDIR:-/tmp}/refocus-run-$REFOCUS_ITEM_ID.log"
     status_file="${TMPDIR:-/tmp}/refocus-run-$REFOCUS_ITEM_ID.status"
@@ -37,13 +38,12 @@ if [ "${1:-}" = --in-popup ]; then
         fi
     fi
     echo
-    # Never wait forever: a popup nobody closes (a run started from the phone)
-    # makes tmux drop the next one on this client
+    # Never wait forever: nobody may look at this tab (a run started from the phone)
     if [ "$status" = 0 ]; then
         echo "exit 0; the output is in the item. Closing."
         sleep 2
     else
-        read -r -n1 -t 300 -p "exit $status; the output is in the item. Any key closes this (it closes itself in 5 minutes). " || true
+        read -r -n1 -t 300 -p "exit $status; the output is in the item. Any key closes this tab (it closes itself in 5 minutes). " || true
     fi
     exit 0
 fi
@@ -53,39 +53,19 @@ exec >> "$log" 2>&1
 echo "--- $(date '+%F %T') ${REFOCUS_ITEM_ID:-?} ${REFOCUS_ITEM_COMMAND:-}"
 [ -n "${REFOCUS_ITEM_COMMAND:-}" ] || { echo "the item has no command" >&2; exit 1; }
 REFOCUS_BIN=$(command -v refocus) || { echo "refocus not on PATH" >&2; exit 1; }
-export REFOCUS_BIN
 
-client_line=$(tmux list-clients -F '#{client_activity} #{client_name} #{client_pid}' | sort -rn | head -1)
-[ -n "$client_line" ] || { echo "no tmux client attached" >&2; exit 1; }
-read -r _ client client_pid <<< "$client_line"
+if [ -n "${REX_BLOCK:-}" ] && rex_block_exists "$REX_BLOCK"; then
+    session="$REX_BLOCK"
+else
+    session=$(rex_ensure_session refocus "$HOME")
+fi
 
-# Bring the Mac app hosting that client to the front: first .app up its process tree
-pid="$client_pid"
-while [ -n "$pid" ] && [ "$pid" != 1 ]; do
-    comm=$(ps -o comm= -p "$pid")
-    if [[ "$comm" == *.app/* ]]; then
-        open -a "${comm%%.app/*}.app"
-        break
-    fi
-    pid=$(ps -o ppid= -p "$pid" | tr -d ' ')
-done
-
-popup_flags=(-c "$client" -E -w 80% -h 60% -T " run: ${REFOCUS_ITEM_TITLE:0:60} ")
-add_popup_theme
 env_flags=()
 for v in REFOCUS_ITEM_ID REFOCUS_ITEM_TITLE REFOCUS_ITEM_COMMAND REFOCUS_ITEM_DIR REFOCUS_ITEM_FROM REFOCUS_BIN; do
-    env_flags+=(-e "$v=${!v:-}")
+    env_flags+=(--env "$v=${!v:-}")
 done
-started="${TMPDIR:-/tmp}/refocus-run-$REFOCUS_ITEM_ID.started"
-rm -f "$started"
-tmux display-popup "${popup_flags[@]}" "${env_flags[@]}" "$(printf '%q ' "$0" --in-popup)" || true
-
-# tmux drops a popup while another is open on the client, without an error;
-# then run it in a window of that client's session instead
-if [ ! -e "$started" ]; then
-    echo "the popup did not open; running in a window"
-    session=$(tmux display-message -c "$client" -p '#{session_name}')
-    tmux new-window -d -t "=$session:" -n "run-$REFOCUS_ITEM_ID" "${env_flags[@]}" "$(printf '%q ' "$0" --in-popup)"
-    tmux display-message -c "$client" -d 5000 "refocus run: a popup was open, so ${REFOCUS_ITEM_ID} runs in window run-${REFOCUS_ITEM_ID}"
-fi
-rm -f "$started"
+dir="${REFOCUS_ITEM_DIR:-$HOME}"
+[ -d "$dir" ] || dir="$HOME"
+block=$(rex window new -s "$session" "run-$REFOCUS_ITEM_ID" -c "$dir" --focus=false "${env_flags[@]}" --json | jq -er '.block_ids[0]')
+rex_type "$block" "$(printf '%q' "$tasks_dir/refocus-run") --in-tab; exit"
+echo "running in tab run-$REFOCUS_ITEM_ID ($block)"

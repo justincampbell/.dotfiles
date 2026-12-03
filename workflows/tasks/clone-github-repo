@@ -1,5 +1,5 @@
 #!/bin/bash
-# Clones a GitHub repo to ~/Code/org/repo and opens it as a tmux session
+# Clones a GitHub repo to ~/Code/org/repo and opens it as a tab in its Rex session
 
 set -euo pipefail
 
@@ -32,4 +32,4 @@ else
     echo ""
 fi
 
-"$DOTFILES_DIR/workflows/tasks/ensure-tmux-session" --name "$repo" "$repo_path"
+"$DOTFILES_DIR/workflows/tasks/ensure-session" "$repo_path"

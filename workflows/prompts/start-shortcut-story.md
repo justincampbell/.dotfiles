@@ -2,11 +2,9 @@
 model: opus
 setup_tasks:
   - "./workflows/tasks/checkout-shortcut-story {{arg1}}"
-tmux_windows:
+windows:
   - name: ai
     command: "{{ai_cli}}"
-  - name: rename
-    command: "rename-tmux-session && exit"
 ---
 
 You're going to work on a Shortcut story: {{arg1}}

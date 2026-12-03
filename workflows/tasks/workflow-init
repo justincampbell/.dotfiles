@@ -25,7 +25,7 @@ EOF
 
 chmod 644 .workflow.yml
 
-echo "Created .workflow.yml for '$dir_name' session" >&2
-echo "Edit .workflow.yml to customize windows and commands" >&2
+echo "Created .workflow.yml for '$dir_name'" >&2
+echo "Edit .workflow.yml to customize its tab's panes (windows) and commands" >&2
 echo ""
 echo "File location: $current_dir/.workflow.yml"

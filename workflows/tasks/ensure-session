@@ -1,0 +1,76 @@
+#!/bin/bash
+# Ensures a directory has a tab in its project's Rex session
+# Panes come from .workflow.yml windows if present, otherwise a single ai pane running $WORKFLOW_AI_CLI
+
+set -euo pipefail
+
+[ -f "$HOME/.profile.local" ] && source "$HOME/.profile.local"
+
+source "$(dirname "$0")/../shared.sh"
+source "$(dirname "$0")/../layout.sh"
+
+usage() {
+    echo "Usage: ensure-session [--session LABEL] [--name CLAUDE_NAME] <directory-path>" >&2
+    exit 1
+}
+
+session_label=""
+claude_name=""
+while [[ "${1:-}" == --* ]]; do
+    case "$1" in
+        --detached) shift ;;
+        --session) session_label="${2:-}"; shift 2 ;;
+        --name) claude_name="${2:-}"; shift 2 ;;
+        *) echo "Unknown option: $1" >&2; usage ;;
+    esac
+done
+
+target_dir="${1:-}"
+[ -n "$target_dir" ] || usage
+target_dir=$(cd "$target_dir" && pwd)
+
+session_label="${session_label:-$(project_session_label "$target_dir")}"
+
+if [ -n "$(open_block_for "$target_dir")" ]; then
+    echo "A tab for $target_dir is already open in $session_label" >&2
+    echo "$session_label"
+    exit 0
+fi
+
+workflow_yml="$target_dir/.workflow.yml"
+is_worktree=false
+[ -f "$target_dir/.git" ] && is_worktree=true
+
+if [ -z "$claude_name" ] && [ "$is_worktree" = true ]; then
+    claude_name=$(git -C "$target_dir" branch --show-current 2>/dev/null || true)
+fi
+if [ -z "$claude_name" ]; then
+    default_name=$(basename "$target_dir")
+    claude_name=$(claude_session_name "$target_dir" "$default_name" "$default_name")
+fi
+
+session_id=$(rex_ensure_session "$session_label" "$target_dir")
+
+run_worktree_setup "$target_dir"
+
+windows_json=""
+if [ -f "$workflow_yml" ] && [ "$(yq eval '.windows | length' "$workflow_yml")" -gt 0 ] 2>/dev/null; then
+    windows_json=$(yq -o=json -I=0 '[.windows[] | to_entries[] | {"name": .key, "command": (.value // "")}]' "$workflow_yml")
+    if [ "$is_worktree" = true ]; then
+        overrides=$(yq -o=json -I=0 '[.worktree.windows // [] | .[] | to_entries[] | {"name": .key, "command": (.value // "")}]' "$workflow_yml")
+        windows_json=$(jq -c --argjson o "$overrides" 'map(.name as $n | (($o | map(select(.name == $n)) | .[0].command) // .command) as $c | .command = $c)' <<< "$windows_json")
+    fi
+fi
+[ -n "$windows_json" ] || windows_json=$(jq -nc --arg c "${WORKFLOW_AI_CLI:-claude}" '[{name: "ai", command: $c}]')
+
+open_layout_tab "$session_id" """$target_dir" "$target_dir" "$windows_json" > /dev/null
+
+count=$(jq length <<< "$windows_json")
+for ((i = 0; i < count; i++)); do
+    name=$(jq -r ".[$i].name" <<< "$windows_json")
+    command=$(jq -r ".[$i].command // empty" <<< "$windows_json")
+    [ -n "$command" ] || continue
+    type_window_command "$target_dir" "$name" "$(with_claude_name "$command" "$claude_name")"
+done
+
+echo "$session_label"

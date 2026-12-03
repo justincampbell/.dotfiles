@@ -1,6 +1,6 @@
 #!/bin/bash
 # Parks a workflow session in its ai pane until something it waits on happens, then
-# resumes its Claude (`@resume_cli`) with a message saying what. A merged PR on a
+# resumes its Claude (resume_cli in the tab's workflow state) with a message saying what. A merged PR on a
 # clean worktree cleans the worktree up instead. Enter resumes by hand.
 # Run by end-workflow-session; `morning --parked` re-parks sessions after a reboot (--restore).
 # Usage: wait-for-wake [--status TEXT] [--wake CRITERION]... [--restore]
@@ -49,8 +49,8 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-pane="${TMUX_PANE:-}"
-[ -n "$pane" ] || { echo "wait-for-wake runs inside the session's ai pane" >&2; exit 1; }
+block="${REX_BLOCK:-}"
+[ -n "$block" ] || { echo "wait-for-wake runs inside the session's ai pane" >&2; exit 1; }
 source "$(dirname "$0")/../shared.sh"
 dir=$(pwd -P)
 sd=$(wake_state_dir "$dir")
@@ -62,17 +62,29 @@ if [ "$restore" = true ] && [ -f "$sd/spec" ]; then
     while IFS= read -r c; do [ -n "$c" ] && extra+=("$c"); done < <(jq -r '.wake[]' "$sd/spec")
 fi
 
-resume_cli=$(tmux show-options -wqv -t "$pane" @resume_cli)
+state_key=$(workflow_key_for_block "$block")
+if [ -z "$state_key" ]; then
+    # A tab reopened after a reboot has a new block; the spec still knows its key
+    state_key=$(jq -r '.key // empty' "$sd/spec" 2>/dev/null)
+    [ -n "$state_key" ] || state_key="$dir"
+    workflow_state_set "$state_key" .blocks.ai "$block"
+fi
+
+resume_cli=$(workflow_state_get "$state_key" .resume_cli)
 [ -n "$resume_cli" ] || resume_cli=$(jq -r '.resume_cli // empty' "$sd/spec" 2>/dev/null)
-[ -n "$resume_cli" ] || { echo "No @resume_cli on this window; nothing to resume" >&2; exit 1; }
-tmux set-option -w -t "$pane" @resume_cli "$resume_cli"
+[ -n "$resume_cli" ] || { echo "No resume_cli in $state_key's state; nothing to resume" >&2; exit 1; }
+workflow_state_set "$state_key" .resume_cli "$resume_cli"
 
 name=$(sed -nE "s/.*--name '?([^' ]+)'?.*/\1/p" <<< "$resume_cli")
 [ -n "$name" ] || name=$(git -C "$dir" branch --show-current 2>/dev/null)
+# Claude titled the unlabeled tab while it ran; keep that title while parked
+[ -n "$name" ] && printf '\033]0;%s\a' "$name"
 
-jq -n --arg dir "$dir" --arg session "$(tmux display-message -p -t "$pane" '#{session_name}')" \
-    --arg workflow "$(tmux show-options -qv -t "$pane" @workflow)" --arg resume_cli "$resume_cli" \
-    --arg status "$status" --args '{dir: $dir, session: $session, workflow: $workflow,
+jq -n --arg dir "$dir" --arg key "$state_key" \
+    --arg session "$(rex session inspect "$block" --json 2>/dev/null | jq -r '.label // empty')" \
+    --arg tab "$name" \
+    --arg workflow "$(workflow_state_get "$state_key" .workflow)" --arg resume_cli "$resume_cli" \
+    --arg status "$status" --args '{dir: $dir, key: $key, session: $session, tab: $tab, workflow: $workflow,
         resume_cli: $resume_cli, status: $status, wake: $ARGS.positional}' "${extra[@]+"${extra[@]}"}" > "$sd/spec"
 
 pr_events="merged closed conflict ci-failed review comment"
@@ -95,7 +107,7 @@ done
 children=()
 cleanup_children() {
     for p in "${children[@]+"${children[@]}"}"; do kill "$p" 2>/dev/null; done
-    tmux set-option -wu -t "$pane" @wake_pid 2>/dev/null
+    workflow_state_set "$state_key" .wake_pid ""
 }
 trap cleanup_children EXIT
 trap 'exit 130' INT TERM
@@ -119,7 +131,8 @@ if command -v refocus > /dev/null && [ -n "$name" ]; then
     refocus monitor --from "$name" --name "$name" --json >> "$sd/refocus.jsonl" 2> /dev/null &
     children+=($!)
 fi
-tmux set-option -w -t "$pane" @wake_pid "$$"
+workflow_state_set "$state_key" .wake_pid "$$"
+workflow_state_set "$state_key" .status parked
 
 me=$(gh api user -q .login 2>/dev/null || true)
 ignore=" $me ${WAKE_IGNORE_AUTHORS:-shortcut-integration github-actions} "
@@ -184,7 +197,7 @@ while :; do
     if [ -f "$sd/refocus.jsonl" ]; then
         total=$(wc -l < "$sd/refocus.jsonl" | tr -d ' ')
         if [ "$total" -gt "$refocus_seen" ]; then
-            while IFS= read -r r; do add_reason "$r"; done < <(sed -n "$((refocus_seen + 1)),${total}p" "$sd/refocus.jsonl" \
+            while IFS= read -r r; do add_reason "$r"; settle=0; done < <(sed -n "$((refocus_seen + 1)),${total}p" "$sd/refocus.jsonl" \
                 | grep '^{' | jq -r 'select(.event == "answered") | "Refocus answer on \(.item.id) \"\(.item.title)\": \(.item.answer.choice // "")\(if .item.answer.text then " " + .item.answer.text else "" end)"' 2>/dev/null)
             refocus_seen=$total
         fi
@@ -220,7 +233,7 @@ while :; do
         first_hit=$now
         printf '\n%s waking in %ss:\n%s' "$(date '+%H:%M')" "$settle" "$reasons"
     fi
-    # Wait a moment after the first reason so a burst (review + comments) lands as one wake; an inbox message is already complete
+    # Wait a moment after the first reason so a burst (review + comments) lands as one wake; an inbox message or refocus answer is already complete
     [ "$first_hit" != 0 ] && [ $((now - first_hit)) -ge "$settle" ] && break
 
     if read -rsn1 -t 2 key 2> /dev/null; then
@@ -249,6 +262,7 @@ if [ -n "$reasons" ]; then
 fi
 cmd="$resume_cli"
 [ -n "$message" ] && cmd="$cmd -- $(printf '%q' "$message")"
-tmux set-option -wu -t "$pane" @resume_cli
+workflow_state_set "$state_key" .resume_cli ""
+workflow_state_set "$state_key" .status running
 eval "exec $cmd"
 }

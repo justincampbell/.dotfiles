@@ -3,11 +3,9 @@ model: opus
 setup_tasks:
   - "./workflows/tasks/ensure-github-clone {{arg1}}"
   - "./workflows/tasks/checkout-github-pr {{arg1}}"
-tmux_windows:
+windows:
   - name: ai
     command: "{{ai_cli}}"
-  - name: rename
-    command: "rename-tmux-session && exit"
 ---
 
 You're going to fix issues on a PR: {{arg1}}

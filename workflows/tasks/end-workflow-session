@@ -1,6 +1,6 @@
 #!/bin/bash
 # Ends the Claude process that owns this workflow session so its memory goes back
-# to active work. The worktree and tmux session stay, and the ai pane parks in
+# to active work. The worktree and its tab stay, and the ai pane parks in
 # wait-for-wake: it resumes the conversation (`claude --continue`) when the PR, a
 # refocus answer, or a --wake criterion needs it, and cleans up after a merge.
 # Usage: end-workflow-session [--wake CRITERION]... "<one-line status>"
@@ -13,7 +13,7 @@ Usage: end-workflow-session [--wake CRITERION]... "<one-line status>"
 
 Ends THIS session's Claude process (the one running the command). Run it only as
 the last step, after everything the workflow asked for is done and reported. The
-status line is written into the tmux pane so it survives Claude exiting, and the
+status line is written into the ai pane so it survives Claude exiting, and the
 pane waits there until something wakes the session.
 
 Without --wake, the session wakes when its PR merges (clean worktrees are removed
@@ -65,35 +65,46 @@ fi
 # start-workflow records the CLI it launched; ps can't be trusted for it, since the
 # prompt is often a positional argument. --continue goes right after the binary,
 # where no variadic flag can swallow it.
-pane="${TMUX_PANE:-}"
+tasks_dir=$(cd "$(dirname "$0")" && pwd)
+source "$tasks_dir/../shared.sh"
+block="${REX_BLOCK:-}"
+key=""
+if [ -n "$block" ]; then
+    key=$(workflow_key_for_block "$block" || true)
+    if [ -n "$key" ]; then
+        ai_block=$(workflow_state_get "$key" .blocks.ai)
+        [ -n "$ai_block" ] && block="$ai_block"
+    else
+        # A Claude that no workflow started: key it by its directory so wait-for-wake finds it
+        key=$(pwd -P)
+        workflow_state_set "$key" .blocks.ai "$block"
+    fi
+fi
 cli=""
-[ -n "$pane" ] && cli=$(tmux show-options -qv -t "$pane" @workflow_cli 2>/dev/null || true)
+[ -n "$key" ] && cli=$(workflow_state_get "$key" .workflow_cli)
 [ -n "$cli" ] || cli="${WORKFLOW_AI_CLI:-claude}"
 read -r cli_bin cli_args <<< "$cli"
 resume_cli="$cli_bin --continue${cli_args:+ $cli_args}"
 
-tasks_dir=$(cd "$(dirname "$0")" && pwd)
 rm -f .workflow-prompt
 echo "Ending Claude (pid $pid). Resume with: $resume_cli" >&2
 # Let the tool call return first; then leave the status and a resume prompt in the
 # pane, since Claude's own final message disappears with its screen.
-[ -n "$pane" ] && { tmux set-option -w -t "$pane" @resume_cli "$resume_cli" 2>/dev/null || true; }
+[ -n "$key" ] && { workflow_state_set "$key" .resume_cli "$resume_cli" || true; }
 (
     sleep 2
     kill -TERM "$pid" 2>/dev/null
-    if [ -n "$pane" ]; then
+    if [ -n "$block" ]; then
         # Keys typed while the shell is still drawing its prompt (git status in a
         # big worktree takes seconds) get echoed under the prompt and garbled, so
         # wait for the shell to actually be reading before typing.
         for _ in $(seq 1 30); do
             sleep 1
-            case "$(tmux display-message -p -t "$pane" '#{pane_current_command}' 2>/dev/null)" in
-                bash|zsh|sh|fish) sleep 1; break ;;
-            esac
+            rex_at_shell "$block" && { sleep 1; break; }
         done
         line="$(printf '%q' "$tasks_dir/wait-for-wake") --status $(printf '%q' "$status")"
         for a in "${wake_args[@]+"${wake_args[@]}"}"; do line="$line $(printf '%q' "$a")"; done
-        tmux send-keys -t "$pane" C-u "$line" C-m 2>/dev/null
+        rex_keys "$block" ctrl+u && rex_type "$block" "$line"
     fi
 ) > /dev/null 2>&1 &
 disown

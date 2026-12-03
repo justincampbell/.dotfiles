@@ -1,5 +1,5 @@
 #!/bin/bash
-# Opens an existing branch as a worktree with tmux session
+# Opens an existing branch as a worktree in a tab of its project's Rex session
 
 set -euo pipefail
 
@@ -46,4 +46,4 @@ worktree_dir=$("$DOTFILES_DIR/workflows/tasks/ensure-git-worktree" "$branch_name
 echo ""
 echo "Worktree: $worktree_dir"
 
-"$DOTFILES_DIR/workflows/tasks/ensure-tmux-session" --name "${repo_name}-${branch_name}" "$worktree_dir"
+"$DOTFILES_DIR/workflows/tasks/ensure-session" "$worktree_dir"

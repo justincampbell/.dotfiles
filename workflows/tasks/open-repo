@@ -1,5 +1,5 @@
 #!/bin/bash
-# Opens a repo from ~/Code as a tmux session, named after the repo
+# Opens a repo from ~/Code as a tab in its Rex session, named after the repo
 
 set -euo pipefail
 
@@ -32,4 +32,4 @@ echo "Opening repo: $repo_name"
 echo "  Path: $full_path"
 echo ""
 
-"$DOTFILES_DIR/workflows/tasks/ensure-tmux-session" --name "$repo_name" "$full_path"
+"$DOTFILES_DIR/workflows/tasks/ensure-session" "$full_path"
