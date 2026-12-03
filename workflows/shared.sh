@@ -106,6 +106,37 @@ ensure_planning_session() {
     rex_ensure_session Planning "$(cd "$1" && pwd)"
 }
 
+# A stable short id for a Google Calendar event URL (edit or view); fails for other URLs.
+# The eid is URL-safe base64 of "<event-id> <organizer-email>", decoded best-effort; the
+# meeting session does the real lookup.
+calendar_event_short_id() {
+    local eid b64 event_id short
+    if [[ "$1" =~ eventedit/([^/?#]+) ]]; then
+        eid="${BASH_REMATCH[1]}"
+    elif [[ "$1" =~ [?\&]eid=([^&#]+) ]]; then
+        eid="${BASH_REMATCH[1]}"
+    else
+        return 1
+    fi
+    b64="$(printf '%s' "$eid" | tr '_-' '/+')"
+    while (( ${#b64} % 4 )); do b64+='='; done
+    event_id="$(printf '%s' "$b64" | base64 -d 2>/dev/null | cut -d' ' -f1 || true)"
+    short="$(printf '%s' "${event_id:-$eid}" | tr -cd 'A-Za-z0-9' | tr 'A-Z' 'a-z' | cut -c1-12)"
+    echo "${short:-event}"
+}
+
+# What a workflow URL names, for tab titles: sc-123, repo#42, owner/repo, an incident number.
+url_item() {
+    case "$1" in
+        *app.shortcut.com/*/story/*) [[ "$1" =~ /story/([0-9]+) ]] && echo "sc-${BASH_REMATCH[1]}" ;;
+        *github.com/*/issues/*) [[ "$1" =~ github\.com/[^/]+/([^/]+)/issues/([0-9]+) ]] && echo "${BASH_REMATCH[1]}#${BASH_REMATCH[2]}" ;;
+        *datadoghq.com/incidents/*) [[ "$1" =~ /incidents/([0-9]+) ]] && echo "incident ${BASH_REMATCH[1]}" ;;
+        *datadoghq.com/error-tracking/issue/*) [[ "$1" =~ /issue/([A-Za-z0-9-]+) ]] && echo "error ${BASH_REMATCH[1]:0:8}" ;;
+        *github.com/*/*) [[ "$1" =~ github\.com/([^/]+/[^/?#]+) ]] && echo "${BASH_REMATCH[1]}" ;;
+    esac
+    return 0
+}
+
 # True when the Review session has a pane running the refocus queue.
 review_session_watching() {
     local block

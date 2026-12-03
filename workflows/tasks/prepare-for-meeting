@@ -22,25 +22,10 @@ if [ -z "$url" ]; then
     exit 1
 fi
 
-# Extract the event id (eid) from an edit or view URL
-if [[ "$url" =~ eventedit/([^/?#]+) ]]; then
-    eid="${BASH_REMATCH[1]}"
-elif [[ "$url" =~ [?\&]eid=([^&#]+) ]]; then
-    eid="${BASH_REMATCH[1]}"
-else
+short_id=$(calendar_event_short_id "$url") || {
     echo "Error: URL must be a Google Calendar event URL" >&2
     exit 1
-fi
-
-# The eid is base64 of "<event-id> <organizer-email>". Decode best-effort just to
-# derive a stable short id for the tab name; the running session does the real
-# lookup. URL-safe base64 -> standard, padded to a multiple of 4.
-b64="$(printf '%s' "$eid" | tr '_-' '/+')"
-while (( ${#b64} % 4 )); do b64+='='; done
-event_id="$(printf '%s' "$b64" | base64 -d 2>/dev/null | cut -d' ' -f1 || true)"
-
-short_id="$(printf '%s' "${event_id:-$eid}" | tr -cd 'A-Za-z0-9' | tr 'A-Z' 'a-z' | cut -c1-12)"
-[ -n "$short_id" ] || short_id="event"
+}
 claude_name="meeting-$short_id"
 
 key="meeting:$short_id"

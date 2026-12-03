@@ -55,7 +55,7 @@ case "$url" in
         ;;
 
     *calendar.google.com/*eventedit/*|*google.com/calendar/event*eid=*)
-        popup "Meeting" prepare-for-meeting "$q_url"
+        popup "Meeting meeting-$(calendar_event_short_id "$url" || echo event)" prepare-for-meeting "$q_url"
         exit 0
         ;;
 
@@ -99,7 +99,7 @@ esac
 # Others run directly
 case "$workflow_name" in
     start-shortcut-story|start-github-issue|review-github-pr|fix-datadog-error|handle-datadog-incident|open-github-repo)
-        popup "$workflow_name" launch-workflow "$workflow_name" "$q_url"
+        popup "$workflow_name $(url_item "$url")" launch-workflow "$workflow_name" "$q_url"
         ;;
     *)
         bring_rex_forward
