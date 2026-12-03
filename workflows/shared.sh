@@ -147,16 +147,16 @@ review_session_watching() {
 }
 
 # Print the ID of the "Review" session, which holds review stations and the refocus queue.
-# Creates it with `refocus --watch` as its first tab, and reopens that tab if it was closed.
+# Creates it with `refocus --watch` in an "Inbox" tab first, and reopens that tab if it was closed.
 ensure_review_session() {
     local sid created block=""
     sid=$(rex_session_id Review)
     if [ -z "$sid" ]; then
-        created=$(rex new Review -c "$HOME" --window refocus --json) || return 1
+        created=$(rex new Review -c "$HOME" --window Inbox --json) || return 1
         sid=$(jq -er .session_id <<< "$created")
         block=$(jq -er '.initial_windows[0].block_ids[0]' <<< "$created")
     elif ! review_session_watching "$sid"; then
-        block=$(rex_new_tab "$sid" refocus "$HOME") || return 1
+        block=$(rex_new_tab "$sid" Inbox "$HOME") || return 1
     fi
     [ -n "$block" ] && rex_type "$block" "refocus --watch" > /dev/null
     echo "$sid"

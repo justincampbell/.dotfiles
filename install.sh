@@ -30,6 +30,13 @@ ln -sfn ~/.dotfiles/nvim ~/.config/nvim
 # Rex
 mkdir -p ~/.config/rex
 ln -fs ~/.dotfiles/rex/init.lua ~/.config/rex/init.lua
+if [ -x "$(command -v rex)" ]; then
+  tidy_agent=~/Library/LaunchAgents/com.dotfiles.rex-tidy.plist
+  mkdir -p ~/Library/LaunchAgents
+  sed -e "s#__REX__#$(command -v rex)#" -e "s#__HOME__#$HOME#" ~/.dotfiles/rex/tidy.plist > "$tidy_agent"
+  launchctl bootout "gui/$(id -u)/com.dotfiles.rex-tidy" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$tidy_agent"
+fi
 
 # Codespaces
 if [[ "$CODESPACES" != "" ]]; then
