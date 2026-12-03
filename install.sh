@@ -5,18 +5,25 @@ if [ -x "$(command -v brew)" ]; then
   brew bundle
 fi
 
-# gh extensions
+# gh extensions, linked from a clone in ~/Code/<owner>/<repo> when there is one
 if [ -x "$(command -v gh)" ]; then
   for extension in dlvhdr/gh-dash github/gh-stack justincampbell/gh-statusline justincampbell/gh-watch; do
-    gh extension install "$extension" 2>/dev/null || true
+    if [ -d ~/Code/"$extension" ]; then
+      (cd ~/Code/"$extension" && gh extension install .) 2>/dev/null || true
+    else
+      gh extension install "$extension" 2>/dev/null || true
+    fi
   done
 fi
 
-# Go tools: refocus queues work for you, revise reviews diffs
+# Go tools from their clones: refocus queues work for you, revise reviews diffs
 if [ -x "$(command -v go)" ]; then
-  gh auth setup-git 2>/dev/null || true
   for tool in refocus revise; do
-    GOPRIVATE="github.com/justincampbell/*" go install "github.com/justincampbell/$tool@latest" || echo "Could not install $tool" >&2
+    if [ -d ~/Code/justincampbell/"$tool" ]; then
+      (cd ~/Code/justincampbell/"$tool" && go install .) || echo "Could not install $tool" >&2
+    else
+      echo "Clone justincampbell/$tool into ~/Code/justincampbell to install it" >&2
+    fi
   done
 fi
 
