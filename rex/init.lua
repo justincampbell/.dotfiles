@@ -170,12 +170,13 @@ local function planning_flow(ctx, target)
   local s = helper_json(ctx, { "planning", "suggest", target })
   if s.open then return result("Already open in Planning: " .. (s.remembered ~= "" and s.remembered or target)) end
   local command = shell_quote(dotfiles .. "/workflows/tasks/start-planning")
-  if s.remembered == "" then
-    local name = ask({ title = "Claude name", value = s.suggestion })
+  local name = s.remembered
+  if name == "" then
+    name = ask({ title = "Claude name", value = s.suggestion })
     if name == nil then return end
     command = command .. " --name " .. shell_quote(name)
   end
-  helper(ctx, { "popup", "--background", "Planning", home, command .. " " .. shell_quote(target) .. " && exit" })
+  helper(ctx, { "popup", "--background", "Planning: " .. name, home, command .. " " .. shell_quote(target) .. " && exit" })
 end
 
 -- The static entries, in menu order.
