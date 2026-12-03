@@ -59,9 +59,27 @@ pr_url() {
     echo "$found"
 }
 
+# The first attachment that is a patch: by extension, or a git diff by its first line
+diff_attachment() {
+    local f
+    while IFS= read -r f; do
+        [ -f "$f" ] || continue
+        case "$f" in
+            *.diff|*.patch) echo "$f"; return ;;
+        esac
+        head -1 "$f" | grep -q '^diff --git ' && { echo "$f"; return; }
+    done <<< "${REFOCUS_ITEM_ATTACHMENTS:-}"
+}
+
 url=$(pr_url)
-[[ "$url" =~ /pull/([0-9]+) ]] || fail "no pull request in ${REFOCUS_ITEM_ID:-the item}'s URL, next, or body"
-short="${BASH_REMATCH[1]}"
+diff_file=""
+if [[ "$url" =~ /pull/([0-9]+) ]]; then
+    short="${BASH_REMATCH[1]}"
+else
+    diff_file=$(diff_attachment)
+    [ -n "$diff_file" ] || fail "no pull request in ${REFOCUS_ITEM_ID:-the item}'s URL, next, or body, and no diff attached"
+    short="$REFOCUS_ITEM_ID"
+fi
 
 # Bring the Mac app hosting that client to the front: first .app up its process tree
 pid="$client_pid"
@@ -90,6 +108,22 @@ brief="${TMPDIR:-/tmp}/refocus-review-$REFOCUS_ITEM_ID.md"
         cat "$REFOCUS_ITEM_BODY_FILE"
     fi
 } > "$brief"
+
+# No PR: revise reviews the attached patch in a window of the client's session, no
+# worktree; the verdict and comments answer the item, and its asker hears that
+if [ -n "$diff_file" ]; then
+    session=$(tmux display-message -c "$client" -p '#{session_name}')
+    # The command, not send-keys: a fresh shell can drop keys typed before it is ready
+    window=$(tmux new-window -t "=$session:" -n "review-$short" -c "${REFOCUS_ITEM_DIR:-$HOME}" \
+        -e "PATH=$PATH" -e "REVIEW_DIFF=$diff_file" -P -F '#{window_id}' \
+        "$(printf '%q ' "$(dirname "$0")/review-station-run" "/tmp/revise-$short.md" "/tmp/revise-$short.verdict" "revise-$short" "$brief" "")")
+    tmux set-option -w -t "$window" @recon_activity review
+    tmux set-option -w -t "$window" @review "$short"
+    tmux set-option -w -t "$window" @review_target "$REFOCUS_ITEM_ID"
+    tmux set-option -w -t "$window" @review_brief "$brief"
+    tmux switch-client -c "$client" -t "$window"
+    exit 0
+fi
 
 # Tags review-station --queue recorded for the flags its caller passed
 station_flags=()

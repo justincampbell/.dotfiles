@@ -5,6 +5,9 @@
 # Usage: review-station-run <comments-file> <verdict-file> <signal> [brief-file] [station-id]
 # On approve the station is finished: its server is parked and the server-<id>
 # window closed. On request-changes both stay for the fix to come back to.
+# REVIEW_DIFF=<file> reviews that patch instead of the worktree's branch; the
+# asker hears the answer through refocus, so no session is resumed and the
+# item is left answered for the asker to close.
 
 set -uo pipefail
 
@@ -47,6 +50,7 @@ if [ -n "$brief" ] && [ -f "$brief" ]; then
     fi
 fi
 [ "$native_verdict" = true ] && args+=(--verdict)
+[ -n "${REVIEW_DIFF:-}" ] && args+=("$REVIEW_DIFF")
 
 revise "${args[@]}"
 
@@ -114,6 +118,10 @@ feedback=false
 heard=true
 if [ "$verdict" != approve ] || [ "$feedback" = true ] || [ -n "${REVIEW_AUTHOR:-}" ]; then
     heard=false
+fi
+if [ -n "${REVIEW_DIFF:-}" ]; then
+    tmux wait-for -S "$signal"
+    exit 0
 fi
 if [ -n "${TMUX_PANE:-}" ] && [ "$heard" = false ]; then
     message="Review station ${station:-$signal} closed with verdict: $verdict."
