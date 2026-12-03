@@ -46,7 +46,7 @@ ensure_refocus() {
     if [ -n "$sid" ] && review_session_watching "$sid"; then
         note "already watching"
     elif [ "$dry_run" = true ]; then
-        note "would open an Inbox tab in Review running refocus --watch"
+        note "would open an Inbox tab in Review running refocus --dev --serve"
     else
         ensure_review_session > /dev/null
     fi

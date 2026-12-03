@@ -147,7 +147,8 @@ review_session_watching() {
 }
 
 # Print the ID of the "Review" session, which holds review stations and the refocus queue.
-# Creates it with `refocus --watch` in an "Inbox" tab first, and reopens that tab if it was closed.
+# Creates it with `refocus --dev --serve` (the TUI, re-execing on a new install, serving the web
+# interface) in an "Inbox" tab first, and reopens that tab if it was closed.
 ensure_review_session() {
     local sid created block=""
     sid=$(rex_session_id Review)
@@ -158,7 +159,7 @@ ensure_review_session() {
     elif ! review_session_watching "$sid"; then
         block=$(rex_new_tab "$sid" Inbox "$HOME") || return 1
     fi
-    [ -n "$block" ] && rex_type "$block" "refocus --watch" > /dev/null
+    [ -n "$block" ] && rex_type "$block" "refocus --dev --serve" > /dev/null
     echo "$sid"
 }
 
