@@ -5,6 +5,9 @@ local dotfiles = os.getenv("REX_DOTFILES") or (home .. "/.dotfiles")
 local menu = dotfiles .. "/workflows/menu"
 local terminal = "com.superlogical.terminal"
 
+-- Claudes started with the refocus channel only resume after a restart if the rule lists its flag
+rex.set("resume.trust.claude.flags.--dangerously-load-development-channels", { "keep", values = "many" })
+
 local function shell_quote(s)
   return "'" .. s:gsub("'", "'\\''") .. "'"
 end
