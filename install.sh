@@ -5,6 +5,21 @@ if [ -x "$(command -v brew)" ]; then
   brew bundle
 fi
 
+# gh extensions
+if [ -x "$(command -v gh)" ]; then
+  for extension in dlvhdr/gh-dash github/gh-stack justincampbell/gh-statusline justincampbell/gh-watch; do
+    gh extension install "$extension" 2>/dev/null || true
+  done
+fi
+
+# Go tools: refocus queues work for you, revise reviews diffs
+if [ -x "$(command -v go)" ]; then
+  gh auth setup-git 2>/dev/null || true
+  for tool in refocus revise; do
+    GOPRIVATE="github.com/justincampbell/*" go install "github.com/justincampbell/$tool@latest" || echo "Could not install $tool" >&2
+  done
+fi
+
 if [[ "$PWD" != "$HOME/.dotfiles" ]]; then
   ln -fs $PWD ~/.dotfiles
 fi
