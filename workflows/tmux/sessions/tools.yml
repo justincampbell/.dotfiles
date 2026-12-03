@@ -1,0 +1,11 @@
+name: tools
+root: ~/.dotfiles
+
+windows:
+  - dotfiles: $WORKFLOW_AI_CLI
+  - refocus:
+      root: ~/Code/justincampbell/refocus
+      command: $WORKFLOW_AI_CLI
+  - revise:
+      root: ~/Code/justincampbell/revise
+      command: $WORKFLOW_AI_CLI

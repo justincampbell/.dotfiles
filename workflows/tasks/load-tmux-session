@@ -15,7 +15,7 @@ usage() {
     echo "Usage: $0 [--detached] <session-config-name|path-to-yml>"
     echo ""
     echo "Examples:"
-    echo "  $0 dotfiles              # Loads ~/.dotfiles/workflows/tmux/sessions/dotfiles.yml"
+    echo "  $0 tools                 # Loads ~/.dotfiles/workflows/tmux/sessions/tools.yml"
     echo "  $0 .workflow.yml         # Loads .workflow.yml from current dir"
     echo "  $0 ~/project/.workflow.yml   # Loads specific file"
     echo ""
@@ -149,8 +149,19 @@ for ((i=0; i<WINDOW_COUNT; i++)); do
     # Get window name (key)
     WINDOW_NAME=$(yq eval ".windows[$i] | keys | .[0]" "$CONFIG_FILE")
 
-    # Get window command (value)
-    WINDOW_CMD=$(yq eval ".windows[$i].$WINDOW_NAME" "$CONFIG_FILE")
+    # Value is the command, or a map of command + root for a window in another repo
+    WINDOW_ROOT="$SESSION_ROOT"
+    WINDOW_CLAUDE_NAME="$CLAUDE_NAME"
+    if [ "$(yq eval ".windows[$i].$WINDOW_NAME | type" "$CONFIG_FILE")" = "!!map" ]; then
+        WINDOW_CMD=$(yq eval ".windows[$i].$WINDOW_NAME.command" "$CONFIG_FILE")
+        root=$(yq eval ".windows[$i].$WINDOW_NAME.root" "$CONFIG_FILE")
+        if [ "$root" != "null" ] && [ -n "$root" ]; then
+            WINDOW_ROOT=$(sed "s|^~|$HOME|" <<< "$root")
+            WINDOW_CLAUDE_NAME=$(claude_session_name "$WINDOW_ROOT" "$WINDOW_NAME" "$WINDOW_NAME")
+        fi
+    else
+        WINDOW_CMD=$(yq eval ".windows[$i].$WINDOW_NAME" "$CONFIG_FILE")
+    fi
 
     # Handle null/empty commands
     if [ "$WINDOW_CMD" = "null" ] || [ -z "$WINDOW_CMD" ]; then
@@ -161,16 +172,17 @@ for ((i=0; i<WINDOW_COUNT; i++)); do
         # First window already exists, rename it and optionally send command
         WINDOW_TARGET=$(tmux list-windows -t "$SESSION_NAME" -F '#{window_id}' | head -1)
         tmux rename-window -t "$WINDOW_TARGET" "$WINDOW_NAME"
+        [ "$WINDOW_ROOT" != "$SESSION_ROOT" ] && tmux send-keys -t "$WINDOW_TARGET" "cd $(printf '%q' "$WINDOW_ROOT")" C-m
     else
         # Create new window
-        WINDOW_TARGET=$(tmux new-window -t "$SESSION_NAME" -n "$WINDOW_NAME" -c "$SESSION_ROOT" -P -F '#{window_id}')
+        WINDOW_TARGET=$(tmux new-window -t "$SESSION_NAME" -n "$WINDOW_NAME" -c "$WINDOW_ROOT" -P -F '#{window_id}')
     fi
 
     if [ -n "$SESSION_ENV_EXPORTS" ]; then
         tmux send-keys -t "$WINDOW_TARGET" "$SESSION_ENV_EXPORTS" C-m
     fi
     if [ -n "$WINDOW_CMD" ]; then
-        tmux send-keys -t "$WINDOW_TARGET" "$(with_claude_name "$WINDOW_CMD" "$CLAUDE_NAME")" C-m
+        tmux send-keys -t "$WINDOW_TARGET" "$(with_claude_name "$WINDOW_CMD" "$WINDOW_CLAUDE_NAME")" C-m
     fi
 done
 

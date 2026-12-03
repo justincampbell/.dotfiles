@@ -1,6 +1,0 @@
-name: dotfiles
-root: ~/.dotfiles
-
-windows:
-  - revise: revise --dev
-  - ai: $WORKFLOW_AI_CLI
