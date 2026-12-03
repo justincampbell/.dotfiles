@@ -102,10 +102,6 @@ case "$url" in
         exit 0
         ;;
 
-    *github.com/pulls*)
-        workflow_name="review-github-prs"
-        ;;
-
     *github.com/*/*)
         workflow_name="open-github-repo"
         ;;
