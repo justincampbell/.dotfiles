@@ -49,6 +49,10 @@ fi
 # Vim
 ln -sfn ~/.dotfiles/nvim ~/.config/nvim
 
+# Claude Code status line
+mkdir -p ~/.config/ccstatusline
+ln -fs ~/.dotfiles/ccstatusline/settings.json ~/.config/ccstatusline/settings.json
+
 # Rex
 mkdir -p ~/.config/rex
 ln -fs ~/.dotfiles/rex/init.lua ~/.config/rex/init.lua

@@ -1,0 +1,123 @@
+{
+  "version": 4,
+  "lines": [
+    [
+      {
+        "id": "1",
+        "type": "model",
+        "color": "magenta",
+        "rawValue": true
+      },
+      {
+        "id": "73c52f80-df36-4dfa-846a-afb9a7c0f7da",
+        "type": "thinking-effort",
+        "rawValue": true
+      },
+      {
+        "id": "e09e20de-81bb-49b9-bb03-f9ac52e2d382",
+        "type": "session-cost",
+        "color": "green",
+        "rawValue": true
+      },
+      {
+        "id": "3",
+        "type": "context-percentage-usable",
+        "color": "white",
+        "rawValue": true,
+        "metadata": {
+          "inverse": "false"
+        }
+      },
+      {
+        "id": "65a5035d-f020-46c3-9190-eeb2234e923f",
+        "type": "context-bar",
+        "rawValue": true,
+        "metadata": {
+          "display": "slider"
+        }
+      },
+      {
+        "id": "7b555689-eac7-4604-a34e-d91b59ff4d4e",
+        "type": "compaction-counter",
+        "metadata": {
+          "showTriggers": "true",
+          "hide": "zero",
+          "nerdFont": "true"
+        }
+      },
+      {
+        "id": "30360038-e3cf-4bad-821d-e3879f4dc142",
+        "type": "custom-command",
+        "commandPath": "claude-agent-name",
+        "preserveColors": true
+      },
+      {
+        "id": "channels-1",
+        "type": "channels",
+        "metadata": {
+          "format": "icon",
+          "nerdFont": "true"
+        }
+      }
+    ],
+    [
+      {
+        "id": "6c54c2a9-a850-445d-9f04-dde9703b8174",
+        "type": "git-branch",
+        "rawValue": false
+      },
+      {
+        "id": "93e6f5f5-a921-4f4f-91ba-e72ecc19cac9",
+        "type": "git-insertions",
+        "metadata": {
+          "hide": "no-git"
+        }
+      },
+      {
+        "id": "2f3fbc59-c5bc-430d-8098-717ec09fb78b",
+        "type": "git-deletions",
+        "metadata": {
+          "hide": "no-git"
+        }
+      },
+      {
+        "id": "dce7ccb7-7978-47cf-99b1-7740c8672138",
+        "type": "custom-command",
+        "commandPath": "gh statusline",
+        "preserveColors": true
+      }
+    ],
+    [
+      {
+        "id": "782a6fbb-f3c7-4ce6-a6ed-ea07714f490a",
+        "type": "custom-command",
+        "commandPath": "shortcut-statusline",
+        "preserveColors": true
+      }
+    ]
+  ],
+  "flexMode": "full-until-compact",
+  "compactThreshold": 60,
+  "colorLevel": 2,
+  "defaultSeparator": " ",
+  "defaultPaddingSide": "both",
+  "inheritSeparatorColors": false,
+  "globalBold": false,
+  "gitCacheTtlSeconds": 5,
+  "terminalWidthCacheTtlSeconds": 5,
+  "customCommandCacheTtlSeconds": 0,
+  "minimalistMode": false,
+  "powerline": {
+    "enabled": false,
+    "separators": [
+      ""
+    ],
+    "separatorInvertBackground": [
+      false
+    ],
+    "startCaps": [],
+    "endCaps": [],
+    "autoAlign": false,
+    "continueThemeAcrossLines": false
+  }
+}
