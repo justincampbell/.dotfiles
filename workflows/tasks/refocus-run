@@ -11,6 +11,7 @@ export PATH="$(cd "$(dirname "$0")" && pwd):$HOME/.dotfiles/bin:$PATH"
 source "$(dirname "$0")/../shared.sh"
 
 if [ "${1:-}" = --in-popup ]; then
+    touch "${TMPDIR:-/tmp}/refocus-run-$REFOCUS_ITEM_ID.started"
     cd "${REFOCUS_ITEM_DIR:-$HOME}" 2>/dev/null || cd "$HOME"
     out="${TMPDIR:-/tmp}/refocus-run-$REFOCUS_ITEM_ID.log"
     status_file="${TMPDIR:-/tmp}/refocus-run-$REFOCUS_ITEM_ID.status"
@@ -21,17 +22,29 @@ if [ "${1:-}" = --in-popup ]; then
     status=$(cat "$status_file" 2>/dev/null || echo 1)
     tail_text=$(sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r//g; s/\^D//g' "$out" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -15)
 
+    result=$(printf 'ran: exit %s\n\n%s\n' "$status" "$tail_text")
     if [ -n "${REFOCUS_ITEM_FROM:-}" ]; then
-        printf 'ran: exit %s\n\n%s\n' "$status" "$tail_text" | "$REFOCUS_BIN" answer "$REFOCUS_ITEM_ID" --stdin > /dev/null || true
-    elif [ "$status" = 0 ]; then
-        "$REFOCUS_BIN" next "$REFOCUS_ITEM_ID" "ran OK $(date '+%H:%M')" > /dev/null || true
-        "$REFOCUS_BIN" done "$REFOCUS_ITEM_ID" > /dev/null || true
+        printf '%s\n' "$result" | "$REFOCUS_BIN" answer "$REFOCUS_ITEM_ID" --stdin > /dev/null || true
     else
-        "$REFOCUS_BIN" stop "$REFOCUS_ITEM_ID" > /dev/null || true
-        "$REFOCUS_BIN" next "$REFOCUS_ITEM_ID" "last run failed: exit $status" > /dev/null || true
+        # No asker to answer: the output goes in the item's thread, readable from the phone
+        printf '%s\n' "$result" | "$REFOCUS_BIN" reply "$REFOCUS_ITEM_ID" --stdin > /dev/null || true
+        if [ "$status" = 0 ]; then
+            "$REFOCUS_BIN" next "$REFOCUS_ITEM_ID" "ran OK $(date '+%H:%M')" > /dev/null || true
+            "$REFOCUS_BIN" done "$REFOCUS_ITEM_ID" > /dev/null || true
+        else
+            "$REFOCUS_BIN" stop "$REFOCUS_ITEM_ID" > /dev/null || true
+            "$REFOCUS_BIN" next "$REFOCUS_ITEM_ID" "last run failed: exit $status" > /dev/null || true
+        fi
     fi
     echo
-    read -r -n1 -p "exit $status. Any key closes this. "
+    # Never wait forever: a popup nobody closes (a run started from the phone)
+    # makes tmux drop the next one on this client
+    if [ "$status" = 0 ]; then
+        echo "exit 0; the output is in the item. Closing."
+        sleep 2
+    else
+        read -r -n1 -t 300 -p "exit $status; the output is in the item. Any key closes this (it closes itself in 5 minutes). " || true
+    fi
     exit 0
 fi
 
@@ -63,4 +76,16 @@ env_flags=()
 for v in REFOCUS_ITEM_ID REFOCUS_ITEM_TITLE REFOCUS_ITEM_COMMAND REFOCUS_ITEM_DIR REFOCUS_ITEM_FROM REFOCUS_BIN; do
     env_flags+=(-e "$v=${!v:-}")
 done
-tmux display-popup "${popup_flags[@]}" "${env_flags[@]}" "$(printf '%q ' "$0" --in-popup)"
+started="${TMPDIR:-/tmp}/refocus-run-$REFOCUS_ITEM_ID.started"
+rm -f "$started"
+tmux display-popup "${popup_flags[@]}" "${env_flags[@]}" "$(printf '%q ' "$0" --in-popup)" || true
+
+# tmux drops a popup while another is open on the client, without an error;
+# then run it in a window of that client's session instead
+if [ ! -e "$started" ]; then
+    echo "the popup did not open; running in a window"
+    session=$(tmux display-message -c "$client" -p '#{session_name}')
+    tmux new-window -d -t "=$session:" -n "run-$REFOCUS_ITEM_ID" "${env_flags[@]}" "$(printf '%q ' "$0" --in-popup)"
+    tmux display-message -c "$client" -d 5000 "refocus run: a popup was open, so ${REFOCUS_ITEM_ID} runs in window run-${REFOCUS_ITEM_ID}"
+fi
+rm -f "$started"
