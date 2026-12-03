@@ -1,8 +1,9 @@
 #!/bin/bash
-# Bring the day up after a reboot: the refocus queue in the Inbox session, a planning window for every
-# remembered epic/objective still open in Shortcut, the sessions that were parked in
-# wait-for-wake, and whatever work/morning.sh adds. Idempotent: anything already running is left alone. Never switches the client.
-# Usage: morning [--dry-run]
+# Bring the day up after a reboot: the refocus queue in the Inbox session, the Assistant and a planning
+# window for every remembered epic/objective still open in Shortcut, whatever work/morning.sh adds (portal),
+# then the tools session. Sessions parked in wait-for-wake are only listed unless --parked restores them.
+# Idempotent: anything already running is left alone. Never switches the client.
+# Usage: morning [--dry-run] [--parked]
 
 set -euo pipefail
 
@@ -13,11 +14,14 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$SCRIPT_DIR/../shared.sh"
 
 dry_run=false
-case "${1:-}" in
-    --dry-run) dry_run=true ;;
-    "") ;;
-    *) sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
-esac
+restore_parked=false
+for arg in "$@"; do
+    case "$arg" in
+        --dry-run) dry_run=true ;;
+        --parked) restore_parked=true ;;
+        *) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+    esac
+done
 
 skipped=()
 
@@ -56,6 +60,8 @@ entity_open() {
 
 start_planning_windows() {
     say "Planning"
+    note "Assistant"
+    run start-planning --detached assistant || skipped+=("planning Assistant: start-planning failed")
     [ -n "$workspace" ] || { note "WORKFLOW_SHORTCUT_WORKSPACE is unset, skipping"; return; }
     local key type id name
     while IFS=$'\t' read -r key name; do
@@ -70,6 +76,15 @@ start_planning_windows() {
         run start-planning --detached "https://app.shortcut.com/$workspace/$type/$id" \
             || skipped+=("planning $name: start-planning failed")
     done < <(awk -F'\t' '{ last[$1] = $2; if (!seen[$1]++) order[++n] = $1 } END { for (i = 1; i <= n; i++) print order[i] "\t" last[order[i]] }' "$claude_session_names_file" 2>/dev/null)
+}
+
+start_tools() {
+    say "Tools"
+    if tmux has-session -t "=tools" 2>/dev/null; then
+        note "already running"
+        return
+    fi
+    run load-tmux-session --detached tools
 }
 
 # Sessions that were parked in wait-for-wake when the machine went down: same name,
@@ -89,6 +104,10 @@ restore_parked_sessions() {
             note "$session: already open"
             continue
         fi
+        if [ "$restore_parked" = false ]; then
+            note "$session: not restored (morning --parked)"
+            continue
+        fi
         note "$session"
         [ "$dry_run" = true ] && continue
         tmux new-session -d -s "$session" -n ai -c "$dir"
@@ -105,6 +124,7 @@ ensure_refocus
 start_planning_windows
 restore_parked_sessions
 declare -F morning_after > /dev/null && morning_after
+start_tools
 
 if [ ${#skipped[@]} -gt 0 ]; then
     say "Needs you"

@@ -2,7 +2,7 @@
 # Parks a workflow session in its ai pane until something it waits on happens, then
 # resumes its Claude (`@resume_cli`) with a message saying what. A merged PR on a
 # clean worktree cleans the worktree up instead. Enter resumes by hand.
-# Run by end-workflow-session; `morning` re-parks sessions after a reboot (--restore).
+# Run by end-workflow-session; `morning --parked` re-parks sessions after a reboot (--restore).
 # Usage: wait-for-wake [--status TEXT] [--wake CRITERION]... [--restore]
 
 # The whole script is one brace group: bash parses it before running, so editing this
