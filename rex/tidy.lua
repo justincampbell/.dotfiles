@@ -69,6 +69,10 @@ local function sort_session(session_id)
   for _, w in ipairs(want) do
     rex.call("session.move_window", { session_id = session_id, window_id = w.window_id })
   end
+  -- Moving windows can leave the app showing another tab; a new tab opened with focus must stay in view.
+  if view.active_window_id then
+    rex.call("session.focus_window", { session_id = session_id, window_id = view.active_window_id })
+  end
 end
 
 local function sort_sessions()
