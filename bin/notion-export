@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Export the Notion desktop app's offline pages to markdown, one file per page.
+
+Usage: notion-export [--db PATH] [--max-age MINUTES] OUTDIR
+
+Reads the app's notion.db read-only (its schema is Notion's internal format, so this may
+need fixing after an app update). OUTDIR is a mirror: files for pages no longer offline
+are removed. OUTDIR/.exported-at holds the time of the last export; with --max-age, the
+export is skipped while that is newer than MINUTES.
+"""
+
+import argparse
+import datetime
+import json
+import os
+import re
+import sqlite3
+import sys
+import tempfile
+import time
+
+DEFAULT_DB = os.path.expanduser("~/Library/Application Support/Notion/notion.db")
+PAGE_TYPES = ("page", "meeting_note_page", "collection_view_page")
+LIST_MARKERS = {"bulleted_list": "- ", "numbered_list": "1. ", "toggle": "- "}
+HEADINGS = {"header": "# ", "sub_header": "## ", "sub_sub_header": "### ", "header_4": "#### "}
+STAMP = ".exported-at"
+
+
+def page_url(block_id):
+    return "https://app.notion.com/p/" + block_id.replace("-", "")
+
+
+class Exporter:
+    def __init__(self, db):
+        self.db = db
+        self.blocks = {}
+        self.users = {}
+
+    def block(self, block_id):
+        if block_id not in self.blocks:
+            row = self.db.execute(
+                "select id, type, properties, content, format, parent_id, parent_table, alive,"
+                " last_edited_time, crdt_data from block where id = ? order by alive desc limit 1",
+                (block_id,),
+            ).fetchone()
+            self.blocks[block_id] = row
+        return self.blocks[block_id]
+
+    def user(self, user_id):
+        if user_id not in self.users:
+            row = self.db.execute("select name, email from notion_user where id = ?", (user_id,)).fetchone()
+            self.users[user_id] = (row["name"] or row["email"]) if row else "someone"
+        return self.users[user_id]
+
+    def title_of(self, block_id):
+        row = self.block(block_id)
+        if not row or not row["properties"]:
+            return ""
+        return self.rich_text(json.loads(row["properties"]).get("title"), plain=True)
+
+    def rich_text(self, chunks, plain=False):
+        out = []
+        for chunk in chunks or []:
+            text = chunk[0] if chunk else ""
+            annotations = chunk[1] if len(chunk) > 1 else []
+            for ann in annotations:
+                kind = ann[0]
+                if kind == "p":
+                    title = self.title_of(ann[1]) or "page"
+                    text = title if plain else f"[{title}]({page_url(ann[1])})"
+                elif kind == "u":
+                    text = "@" + self.user(ann[1])
+                elif kind == "d":
+                    text = ann[1].get("start_date", "")
+                elif plain:
+                    continue
+                elif kind == "a":
+                    href = ann[1]
+                    if href.startswith("/"):
+                        href = "https://app.notion.com" + href
+                    text = f"[{text}]({href})"
+                elif kind == "b":
+                    text = f"**{text}**"
+                elif kind == "i":
+                    text = f"_{text}_"
+                elif kind == "c":
+                    text = f"`{text}`"
+                elif kind == "s":
+                    text = f"~~{text}~~"
+            out.append(text)
+        return "".join(out)
+
+    def text_of(self, row):
+        if row["properties"]:
+            return self.rich_text(json.loads(row["properties"]).get("title"))
+        if row["crdt_data"] and len(row["crdt_data"]) > 400:
+            return "_(text not in the local copy; fetch the live page)_"
+        return ""
+
+    def render_children(self, row, depth):
+        lines = []
+        number = 0
+        for child_id in json.loads(row["content"] or "[]"):
+            child = self.block(child_id)
+            if not child or not child["alive"]:
+                continue
+            number = number + 1 if child["type"] == "numbered_list" else 0
+            lines.extend(self.render(child, depth, number))
+        return lines
+
+    def render(self, row, depth, number=0):
+        kind = row["type"]
+        indent = "  " * depth
+        text = self.text_of(row)
+        fmt = json.loads(row["format"] or "{}")
+
+        if kind in PAGE_TYPES or kind == "alias" or kind == "link_to_page":
+            target = row["id"]
+            if kind in ("alias", "link_to_page"):
+                target = (fmt.get("alias_pointer") or {}).get("id") or row["id"]
+            return [f"{indent}- Page: [{self.title_of(target) or 'untitled'}]({page_url(target)})"]
+        if kind in HEADINGS:
+            return ["", HEADINGS[kind] + text, ""]
+        if kind == "to_do":
+            checked = json.loads(row["properties"] or "{}").get("checked", [["No"]])[0][0] == "Yes"
+            return [f"{indent}- [{'x' if checked else ' '}] {text}"] + self.render_children(row, depth + 1)
+        if kind in LIST_MARKERS:
+            marker = f"{number}. " if kind == "numbered_list" else LIST_MARKERS[kind]
+            return [indent + marker + text] + self.render_children(row, depth + 1)
+        if kind == "code":
+            language = json.loads(row["properties"] or "{}").get("language", [[""]])[0][0].lower()
+            raw = self.rich_text(json.loads(row["properties"] or "{}").get("title"), plain=True)
+            return ["", f"```{language}", raw, "```", ""]
+        if kind == "quote":
+            return ["> " + text]
+        if kind == "callout":
+            return ["> " + text] + ["> " + line for line in self.render_children(row, 0)]
+        if kind == "divider":
+            return ["", "---", ""]
+        if kind == "table":
+            return self.render_table(row, fmt)
+        if kind in ("image", "file", "pdf", "embed", "bookmark", "loom", "video"):
+            source = json.loads(row["properties"] or "{}").get("source", [[""]])[0][0]
+            return [f"{indent}- ({kind}{': ' + source if source else ''})"]
+        if kind == "transclusion_reference":
+            pointer = fmt.get("transclusion_reference_pointer") or {}
+            source = self.block(pointer.get("id", ""))
+            return self.render_children(source, depth) if source else []
+        if kind in ("column_list", "column", "transclusion_container", "tab"):
+            return self.render_children(row, depth)
+        if text:
+            return [indent + text] + self.render_children(row, depth + 1)
+        return self.render_children(row, depth) or ([""] if kind == "text" else [])
+
+    def render_table(self, row, fmt):
+        order = fmt.get("table_block_column_order") or []
+        rows = []
+        for row_id in json.loads(row["content"] or "[]"):
+            cells = self.block(row_id)
+            if not cells or not cells["alive"]:
+                continue
+            props = json.loads(cells["properties"] or "{}")
+            rows.append([self.rich_text(props.get(col)).replace("|", "\\|").replace("\n", " ") for col in order])
+        if not rows:
+            return []
+        header = rows[0] if fmt.get("table_block_column_header") else [""] * len(order)
+        body = rows[1:] if fmt.get("table_block_column_header") else rows
+        lines = ["", "| " + " | ".join(header) + " |", "|" + " --- |" * len(order)]
+        lines += ["| " + " | ".join(r) + " |" for r in body]
+        return lines + [""]
+
+    def path_of(self, row):
+        names = []
+        parent_id, parent_table = row["parent_id"], row["parent_table"]
+        for _ in range(20):
+            if parent_table == "block":
+                parent = self.block(parent_id)
+                if not parent:
+                    break
+                if parent["type"] in ("page", "meeting_note_page"):
+                    names.append(self.title_of(parent_id) or "untitled")
+                parent_id, parent_table = parent["parent_id"], parent["parent_table"]
+            elif parent_table == "collection":
+                coll = self.db.execute(
+                    "select name, parent_id, parent_table from collection where id = ? limit 1", (parent_id,)
+                ).fetchone()
+                if not coll:
+                    break
+                names.append(self.rich_text(json.loads(coll["name"] or "[]"), plain=True) or "database")
+                parent_id, parent_table = coll["parent_id"], coll["parent_table"]
+            elif parent_table == "team":
+                team = self.db.execute("select name from team where id = ? limit 1", (parent_id,)).fetchone()
+                if team and team["name"]:
+                    names.append(team["name"])
+                break
+            else:
+                break
+        return " / ".join(reversed(names))
+
+    def page_markdown(self, row):
+        title = self.title_of(row["id"]) or "untitled"
+        edited = datetime.datetime.fromtimestamp((row["last_edited_time"] or 0) / 1000, datetime.timezone.utc)
+        front = {
+            "title": title,
+            "url": page_url(row["id"]),
+            "path": self.path_of(row),
+            "last_edited": edited.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        lines = ["---"] + [f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in front.items()] + ["---", "", f"# {title}", ""]
+        lines += self.render_children(row, 0)
+        text = "\n".join(lines)
+        return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
+
+
+def slug(title):
+    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:60] or "untitled"
+
+
+def write_atomic(path, text):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-")
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("outdir")
+    parser.add_argument("--db", default=DEFAULT_DB)
+    parser.add_argument("--max-age", type=float, help="skip when the last export is newer than this many minutes")
+    args = parser.parse_args()
+
+    os.makedirs(args.outdir, exist_ok=True)
+    stamp = os.path.join(args.outdir, STAMP)
+    if args.max_age is not None and os.path.exists(stamp):
+        if time.time() - os.path.getmtime(stamp) < args.max_age * 60:
+            return
+
+    db = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True, timeout=10)
+    db.row_factory = sqlite3.Row
+    exporter = Exporter(db)
+    ids = [r[0] for r in db.execute("select distinct id from offline_page where download_status = 'success'")]
+
+    written = set()
+    for page_id in ids:
+        row = exporter.block(page_id)
+        if not row or not row["alive"] or row["type"] not in PAGE_TYPES:
+            continue
+        name = f"{slug(exporter.title_of(page_id))}-{page_id.replace('-', '')}.md"
+        write_atomic(os.path.join(args.outdir, name), exporter.page_markdown(row))
+        written.add(name)
+
+    for name in os.listdir(args.outdir):
+        if name.endswith(".md") and name not in written:
+            os.remove(os.path.join(args.outdir, name))
+    write_atomic(stamp, datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ\n"))
+    print(f"Exported {len(written)} pages to {args.outdir}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
