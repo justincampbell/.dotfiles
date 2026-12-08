@@ -109,6 +109,7 @@ git config --global core.excludesfile ~/.gitignore
 git config --global diff.noprefix true
 git config --global github.user "justincampbell"
 git config --global help.autocorrect 25
+git config --global include.path '~/.gitconfig.local' # Machine-local, e.g. an includeIf for an employer's folder
 git config --global init.defaultBranch "main"
 git config --global init.templatedir '~/.git_templates'
 git config --global pull.ff only
