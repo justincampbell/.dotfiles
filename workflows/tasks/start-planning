@@ -60,13 +60,15 @@ planning_claude_name() {
 
 planning_dir="${WORKFLOW_PLANNING_DIR:?Set WORKFLOW_PLANNING_DIR in ~/.profile.local}"
 
-# Open an unlabeled Claude tab (Rex shows its --name) in the Planning session and print its block.
+# Open a Claude tab in the Planning session, labeled with its --name, and print its block.
+# It's labeled because it often takes over the session's starting "shell" tab, and Rex keeps
+# showing "Window <id>" there instead of the terminal title once that label is cleared.
 # planning_entity is the key claude_session_name remembers the --name under.
-# Usage: open_planning_tab <state-key> <planning-entity> <ai-cli> <command>
+# Usage: open_planning_tab <state-key> <planning-entity> <claude-name> <ai-cli> <command>
 open_planning_tab() {
-    local key="$1" entity="$2" cli="$3" command="$4" session_id block
+    local key="$1" entity="$2" name="$3" cli="$4" command="$5" session_id block
     session_id=$(ensure_planning_session "$planning_dir")
-    block=$(open_layout_tab "$session_id" "" "$planning_dir" "$key" '[{"name": "ai"}]')
+    block=$(open_layout_tab "$session_id" "$name" "$planning_dir" "$key" '[{"name": "ai"}]')
     workflow_state_set "$key" .planning_entity "$entity"
     workflow_state_set "$key" .workflow_cli "$cli"
     workflow_state_set "$key" .status running
@@ -105,7 +107,7 @@ if [ "$url" = assistant ]; then
     claude_name=$(planning_claude_name assistant assistant assistant)
     prompt_path=$(write_prompt "$key" "$SCRIPT_DIR/../prompts/start-assistant.md")
     ai_cli="${WORKFLOW_AI_CLI:-claude} --name $(printf '%q' "$claude_name")$(channel_flags)"
-    open_planning_tab "$key" assistant "$ai_cli" "$ai_cli -- \"\$(cat $(printf '%q' "$prompt_path"))\"" > /dev/null
+    open_planning_tab "$key" assistant "$claude_name" "$ai_cli" "$ai_cli -- \"\$(cat $(printf '%q' "$prompt_path"))\"" > /dev/null
     exit 0
 fi
 
@@ -158,6 +160,6 @@ effort=$(parse_frontmatter "$workflow_prompt" "effort")
 ai_cli="${WORKFLOW_AI_CLI:-claude} --model '${model:-default}'"
 [ -n "$effort" ] && ai_cli="$ai_cli --effort '$effort'"
 ai_cli="$ai_cli --name $(printf '%q' "$claude_name")$(channel_flags)"
-open_planning_tab "$key" "$entity_key" "$ai_cli" "$ai_cli -- \"\$(cat $(printf '%q' "$prompt_path"))\"" > /dev/null
+open_planning_tab "$key" "$entity_key" "$claude_name" "$ai_cli" "$ai_cli -- \"\$(cat $(printf '%q' "$prompt_path"))\"" > /dev/null
 
 echo "Started planning session for ${entity_type} ${default_name}" >&2
