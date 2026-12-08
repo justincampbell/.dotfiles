@@ -87,14 +87,7 @@
         "preserveColors": true
       }
     ],
-    [
-      {
-        "id": "782a6fbb-f3c7-4ce6-a6ed-ea07714f490a",
-        "type": "custom-command",
-        "commandPath": "shortcut-statusline",
-        "preserveColors": true
-      }
-    ]
+    []
   ],
   "flexMode": "full-until-compact",
   "compactThreshold": 60,
