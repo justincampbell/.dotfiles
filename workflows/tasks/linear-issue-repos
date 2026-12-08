@@ -1,0 +1,30 @@
+#!/bin/bash
+# Print the repo picker for a Linear issue as JSON, likeliest repo first
+# Usage: linear-issue-repos <issue-url-or-id>
+#
+# Output: {identifier, title, team, items: [{id, title, subtitle?}]} where each id is an
+# org/repo of a local clone under ~/Code/<org>/ (or of a linked PR's repo, cloned on launch).
+# Order: repos of the issue's linked GitHub PRs, then the repo last used for its team
+# (checkout-linear-issue remembers it), then the rest.
+
+set -euo pipefail
+
+source "$(dirname "$0")/../shared.sh"
+[ -f "$HOME/.profile.local" ] && source "$HOME/.profile.local"
+
+identifier=$(linear_issue_from_url "${1:-}") || { echo "Usage: linear-issue-repos <linear-issue-url-or-id>" >&2; exit 1; }
+issue=$(linear_issue "$identifier") || { echo "Could not load $identifier from Linear" >&2; exit 1; }
+team=$(jq -r .team <<< "$issue")
+
+local_clones | jq -R -s -c --argjson issue "$issue" --arg remembered "$(remembered_linear_repo "$team")" '
+    [split("\n")[] | select(length > 0)] as $clones
+    | ($issue.team | ascii_upcase) as $team
+    | [$clones[] | {id: ., key: ascii_downcase}] as $all
+    | [$issue.repos[] as $r | ([$all[] | select(.key == $r)] | first // {id: $r, key: $r, clone: true})
+        | .subtitle = (if .clone then "Linked PR · not cloned yet, clones on launch" else "Linked PR" end)] as $linked
+    | [$all[] | select(.key == $remembered) | select(.key as $k | all($linked[]; .key != $k))
+        | .subtitle = "Last used for \($team)"] as $last
+    | ($linked + $last) as $first
+    | {identifier: $issue.identifier, title: $issue.title, team: $issue.team,
+       items: [($first + [$all[] | select(.key as $k | all($first[]; .key != $k))])[]
+               | {id, title: .id} + (if .subtitle then {subtitle} else {} end)]}'

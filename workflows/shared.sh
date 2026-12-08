@@ -144,6 +144,90 @@ linear_entity() {
     fi
 }
 
+# Print the identifier (ENG-123) of a Linear issue URL, or of a bare identifier; fails otherwise.
+linear_issue_from_url() {
+    if [[ "$1" =~ linear\.app/[^/]+/issue/([A-Za-z0-9]+-[0-9]+) ]] || [[ "$1" =~ ^([A-Za-z0-9]+-[0-9]+)$ ]]; then
+        echo "${BASH_REMATCH[1]}" | tr '[:lower:]' '[:upper:]'
+    else
+        return 1
+    fi
+}
+
+# Print a Linear issue as JSON {identifier, title, url, team, branch, repos}: team is the
+# lowercase team key, branch is Linear's branchName without its "user/" prefix (no slashes in
+# branch names), and repos are the lowercase org/repo of its linked GitHub PRs, newest first.
+# Usage: linear_issue <identifier>
+linear_issue() {
+    local query='query($id: String!) { issue(id: $id) { identifier title url branchName team { key }
+        attachments { nodes { sourceType createdAt metadata } } } }'
+    local json fallback
+    json=$(linear_api "$query" "$(jq -nc --arg id "$1" '{id: $id}')") || return 1
+    fallback=$(slugify_branch_name "$(jq -r '.issue | "\(.identifier) \(.title)"' <<< "$json")")
+    jq -e --arg fallback "$fallback" '.issue | select(.) | {
+        identifier, title, url,
+        team: (.team.key | ascii_downcase),
+        branch: ((.branchName // "") | split("/") | last | ascii_downcase | if . == "" then $fallback else . end),
+        repos: ([.attachments.nodes[] | select(.sourceType == "github" and .metadata.repoLogin and .metadata.repoName)]
+            | sort_by(.createdAt) | reverse | map("\(.metadata.repoLogin)/\(.metadata.repoName)" | ascii_downcase)
+            | reduce .[] as $r ([]; if any(.[]; . == $r) then . else . + [$r] end))
+    }' <<< "$json"
+}
+
+# The repo last used for each Linear team, as lowercase "team<TAB>org/repo" lines (last wins).
+linear_team_repos_file="${XDG_STATE_HOME:-$HOME/.local/state}/workflows/linear-team-repos"
+
+remembered_linear_repo() {
+    awk -F'\t' -v k="$(echo "$1" | tr '[:upper:]' '[:lower:]')" '$1 == k { print $2 }' "$linear_team_repos_file" 2>/dev/null | tail -1
+}
+
+remember_linear_repo() {
+    local team repo
+    team=$(echo "$1" | tr '[:upper:]' '[:lower:]')
+    repo=$(echo "$2" | tr '[:upper:]' '[:lower:]')
+    [ -n "$team" ] && [ -n "$repo" ] || return 0
+    [ "$(remembered_linear_repo "$team")" = "$repo" ] && return 0
+    mkdir -p "$(dirname "$linear_team_repos_file")"
+    printf '%s\t%s\n' "$team" "$repo" >> "$linear_team_repos_file"
+}
+
+# Local clones directly under ~/Code/<org>/ (worktrees, whose .git is a file, excluded), as
+# sorted org/repo lines.
+local_clones() {
+    local d
+    for d in "$HOME"/Code/*/*/.git; do
+        [ -d "$d" ] || continue
+        d="${d%/.git}"
+        echo "${d#"$HOME/Code/"}"
+    done | sort -f
+}
+
+# Print the checkout path for a repo given as a path, a GitHub URL, org/repo, or a bare repo
+# name that matches one local clone. A GitHub URL or org/repo not cloned yet gets cloned.
+# Usage: resolve_repo <repo>
+resolve_repo() {
+    local spec="${1/#\~\//$HOME/}" matches common
+    if [[ "$spec" == /* ]]; then
+        [ -d "$spec" ] || { echo "Error: No such directory: $spec" >&2; return 1; }
+        # A worktree resolves to its main checkout
+        common=$(git -C "$spec" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
+            || { echo "Error: Not a git repo: $spec" >&2; return 1; }
+        dirname "$common"
+        return
+    fi
+    case "$spec" in
+        *github.com*) "$(dirname "${BASH_SOURCE[0]}")/tasks/ensure-github-clone" "$spec"; return ;;
+        */*)
+            if [ -d "$HOME/Code/$spec" ]; then echo "$HOME/Code/$spec"; return; fi
+            "$(dirname "${BASH_SOURCE[0]}")/tasks/ensure-github-clone" "https://github.com/$spec"; return ;;
+    esac
+    matches=$(local_clones | awk -F/ -v r="$spec" 'tolower($2) == tolower(r)')
+    case "$(grep -c . <<< "$matches" || true)" in
+        1) echo "$HOME/Code/$matches" ;;
+        0) echo "Error: No clone named $spec under ~/Code/<org>/" >&2; return 1 ;;
+        *) echo "Error: Several clones named $spec; give org/repo:" $matches >&2; return 1 ;;
+    esac
+}
+
 # A stable short id for a Google Calendar event URL (edit or view); fails for other URLs.
 # The eid is URL-safe base64 of "<event-id> <organizer-email>", decoded best-effort; the
 # meeting session does the real lookup.
@@ -163,10 +247,10 @@ calendar_event_short_id() {
     echo "${short:-event}"
 }
 
-# What a workflow URL names, for tab titles: sc-123, repo#42, owner/repo, an incident number.
+# What a workflow URL names, for tab titles: eng-123, repo#42, owner/repo, an incident number.
 url_item() {
     case "$1" in
-        *app.shortcut.com/*/story/*) [[ "$1" =~ /story/([0-9]+) ]] && echo "sc-${BASH_REMATCH[1]}" ;;
+        *linear.app/*/issue/*) linear_issue_from_url "$1" | tr '[:upper:]' '[:lower:]' ;;
         *github.com/*/issues/*|*github.com/*/pull/*) [[ "$1" =~ github\.com/[^/]+/([^/]+)/(issues|pull)/([0-9]+) ]] && echo "${BASH_REMATCH[1]}#${BASH_REMATCH[3]}" ;;
         *datadoghq.com/incidents/*) [[ "$1" =~ /incidents/([0-9]+) ]] && echo "incident ${BASH_REMATCH[1]}" ;;
         *datadoghq.com/error-tracking/issue/*) [[ "$1" =~ /issue/([A-Za-z0-9-]+) ]] && echo "error ${BASH_REMATCH[1]:0:8}" ;;

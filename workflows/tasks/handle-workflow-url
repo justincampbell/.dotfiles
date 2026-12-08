@@ -1,6 +1,7 @@
 #!/bin/bash
 # Handle URLs by launching appropriate workflow
 # Usage: handle-workflow-url [url]   without a URL, uses Chrome's active tab (for a Shortcuts hotkey)
+#        WORKFLOW_REPO=<org/repo> handle-workflow-url <linear-issue-url>   skips the repo picker
 #
 # Runs from refocus and other URL handlers with no terminal, so output goes to a tab in the
 # "background" Rex session, and questions to the Rex palette.
@@ -61,13 +62,22 @@ case "$url" in
         exit 0
         ;;
 
-    *calendar.google.com/*eventedit/*|*google.com/calendar/event*eid=*)
-        popup "Meeting meeting-$(calendar_event_short_id "$url" || echo event)" prepare-for-meeting "$q_url"
+    *linear.app/*/issue/*)
+        # A Linear issue doesn't name its repo: take WORKFLOW_REPO, else ask in the palette,
+        # which puts linked PRs' repos and the team's last repo first and remembers the pick
+        if [ -n "${WORKFLOW_REPO:-}" ]; then
+            bring_rex_forward
+            "$MENU" popup --background "start-linear-issue $(url_item "$url")" "$HOME" \
+                "WORKFLOW_REPO=$(printf '%q' "$WORKFLOW_REPO") $(printf '%q' "$SCRIPT_DIR/launch-workflow") start-linear-issue $q_url && exit"
+        else
+            rex_action workflow_linear_issue url="$url"
+        fi
         exit 0
         ;;
 
-    *app.shortcut.com/*/story/*)
-        workflow_name="start-shortcut-story"
+    *calendar.google.com/*eventedit/*|*google.com/calendar/event*eid=*)
+        popup "Meeting meeting-$(calendar_event_short_id "$url" || echo event)" prepare-for-meeting "$q_url"
+        exit 0
         ;;
 
     *github.com/notifications*)
@@ -105,7 +115,7 @@ esac
 # Workflows with a URL arg go through launch-workflow (sets up the worktree and streams its output)
 # Others run directly
 case "$workflow_name" in
-    start-shortcut-story|start-github-issue|review-github-pr|fix-datadog-error|handle-datadog-incident|open-github-repo)
+    start-github-issue|review-github-pr|fix-datadog-error|handle-datadog-incident|open-github-repo)
         popup "$workflow_name $(url_item "$url")" launch-workflow "$workflow_name" "$q_url"
         ;;
     *)

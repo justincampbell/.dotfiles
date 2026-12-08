@@ -101,10 +101,27 @@ local function pr_flow(ctx, url)
   helper(ctx, { "popup", "--background", title, home, command .. " && exit" })
 end
 
+-- A Linear issue doesn't name its repo: pick a local clone (linked PRs' repos and the team's
+-- last repo come first; checkout-linear-issue remembers the pick), then start a worker in it.
+local function linear_issue_flow(ctx, url)
+  local issue = helper_json(ctx, { "linear-repos", url })
+  local repo = rex.ui.pick{
+    title = "Repo for " .. issue.identifier,
+    placeholder = issue.title,
+    items = issue.items,
+  }
+  if repo == nil then return end
+  local command = "WORKFLOW_REPO=" .. shell_quote(repo) .. " "
+    .. shell_quote(dotfiles .. "/workflows/tasks/launch-workflow") .. " start-linear-issue " .. shell_quote(url)
+  helper(ctx, { "popup", "--background", "start-linear-issue " .. issue.identifier:lower(), home, command .. " && exit" })
+end
+
 local github_pr = "github%.com/[^/]+/[^/]+/pull/"
+local linear_issue = "linear%.app/[^/]+/issue/"
 
 local function handle_url(ctx, url)
   if url:find(github_pr) then return pr_flow(ctx, url) end
+  if url:find(linear_issue) then return linear_issue_flow(ctx, url) end
   helper_detached(ctx, { "run", "handle-url", url })
 end
 
@@ -203,7 +220,7 @@ local entries = {
   { id = "create-repo", title = "New project…", icon = "plus",
     input = { title = "New project (org/repo)", value = "justincampbell/" } },
   { id = "handle-url", title = "Handle URL…", icon = "link",
-    input = { title = "URL", placeholder = "Shortcut, GitHub, Datadog, or Calendar URL" },
+    input = { title = "URL", placeholder = "Linear, GitHub, Datadog, or Calendar URL" },
     run = function(ctx, text) return handle_url(ctx, text) end },
   { id = "planning", title = "Planning…", icon = "document",
     run = function(ctx) return planning_flow(ctx) end },
@@ -293,6 +310,18 @@ rex.action{
   run = function(ctx, args)
     local url = ask({ title = "Pull request URL" }, args.url)
     if url ~= nil then return pr_flow(ctx, url) end
+  end,
+}
+
+rex.action{
+  name = "workflow_linear_issue",
+  title = "Workflow: Linear Issue…",
+  category = "Workflow",
+  description = "Pick the repo for a Linear issue, then start a worker on it (handle-workflow-url calls this)",
+  args = { url = "string?" },
+  run = function(ctx, args)
+    local url = ask({ title = "Linear issue URL" }, args.url)
+    if url ~= nil then return linear_issue_flow(ctx, url) end
   end,
 }
 

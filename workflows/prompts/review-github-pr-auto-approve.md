@@ -28,5 +28,5 @@ Use the `/ci-failures` skill to get details.
 
 If this is a PR that skips a flaky test (changes `it` to `xit`):
 1. Approve the PR and mark it ready to merge (`gh pr merge --auto --squash`)
-2. Create a Shortcut story using the `/shortcut` skill to fix the flaky test. Include the PR branch name as the merge base for the fix.
-3. Spawn a worktree to work on the fix: `start-workflow --detached start-shortcut-story <shortcut-url>`
+2. Create a Linear issue with the Linear tools (`save_issue`) to fix the flaky test. Include the PR branch name as the merge base for the fix.
+3. Spawn a worktree to work on the fix in this PR's repo: `WORKFLOW_REPO=<org/repo> start-workflow start-linear-issue <issue-url>`

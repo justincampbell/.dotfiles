@@ -1,0 +1,37 @@
+#!/bin/bash
+# Check out a Linear issue's branch in a git worktree of WORKFLOW_REPO
+# Usage: WORKFLOW_REPO=<org/repo|path|name|github-url> checkout-linear-issue <issue-url-or-id>
+#
+# A Linear issue doesn't name its repo, so the launcher passes it: a planning session knows
+# it, and handle-workflow-url asks with a picker. The repo is remembered for the issue's team
+# (see linear-issue-repos). The branch is Linear's own branchName, minus its "user/" prefix.
+
+set -euo pipefail
+
+source "$(dirname "$0")/../shared.sh"
+[ -f "$HOME/.profile.local" ] && source "$HOME/.profile.local"
+
+identifier=$(linear_issue_from_url "${1:-}") || {
+    echo "Usage: WORKFLOW_REPO=<org/repo> checkout-linear-issue <linear-issue-url-or-id>" >&2
+    exit 1
+}
+
+if [ -z "${WORKFLOW_REPO:-}" ]; then
+    echo "Error: set WORKFLOW_REPO to the repo for $identifier (org/repo, a path, or a clone's name)" >&2
+    exit 1
+fi
+
+issue=$(linear_issue "$identifier") || { echo "Error: Could not load $identifier from Linear" >&2; exit 1; }
+branch_name=$(jq -r .branch <<< "$issue")
+team=$(jq -r .team <<< "$issue")
+
+repo_path=$(resolve_repo "$WORKFLOW_REPO" | tail -1)
+[ -d "$repo_path" ] || { echo "Error: Could not find repo $WORKFLOW_REPO" >&2; exit 1; }
+
+echo "$identifier: $(jq -r .title <<< "$issue")" >&2
+echo "Branch $branch_name in $repo_path" >&2
+
+tasks_dir="$(cd "$(dirname "$0")" && pwd)"
+cd "$repo_path"
+"$tasks_dir/ensure-git-worktree" "$branch_name"
+remember_linear_repo "$team" "${repo_path#"$HOME/Code/"}"

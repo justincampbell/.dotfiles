@@ -5,6 +5,7 @@
 # Usage: menu list [--dir DIR]                  JSON: {repo, items: [{id, title, subtitle, icon}]}
 #        menu project [--dir DIR]               JSON: {root, name, tracked, type} for Edit project
 #        menu models <workflow>                 JSON: model picker items, pinned first
+#        menu linear-repos <issue-url>          JSON: repo picker for a Linear issue, likeliest first
 #        menu planning <items|cache|suggest T>  the planning picker's choices, cache state, and Claude name for T
 #        menu run <entry> [--dir DIR] [text]    run an entry (start-worktree, open-repo, project:<name>, ...)
 #        menu popup [--background] <title> <dir> <command>   run a command in a floating pane that closes when it succeeds
@@ -272,6 +273,7 @@ case "$sub" in
     project) cmd_project "$dir" ;;
     models) [ -n "${positional[0]:-}" ] || die "Usage: menu models <workflow>"; cmd_models "${positional[0]}" ;;
     run) [ -n "${positional[0]:-}" ] || die "Usage: menu run <entry> [--dir DIR] [text]"; cmd_run "${positional[0]}" "$dir" "${positional[1]:-}" ;;
+    linear-repos) [ -n "${positional[0]:-}" ] || die "Usage: menu linear-repos <issue-url>"; "$TASKS/linear-issue-repos" "${positional[0]}" ;;
     planning)
         case "${positional[0]:-}" in
             items) "$TASKS/planning-picker" --json ;;
@@ -286,5 +288,5 @@ case "$sub" in
         else
             popup "${positional[@]:0:3}"
         fi ;;
-    *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$sub" ] || [ "$sub" = --help ] || [ "$sub" = -h ] || exit 1 ;;
+    *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$sub" ] || [ "$sub" = --help ] || [ "$sub" = -h ] || exit 1 ;;
 esac

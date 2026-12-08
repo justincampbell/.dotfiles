@@ -1,16 +1,17 @@
 ---
 model: opus
 setup_tasks:
-  - "./workflows/tasks/checkout-shortcut-story {{arg1}}"
+  - "./workflows/tasks/checkout-linear-issue {{arg1}}"
 windows:
   - name: ai
     command: "{{ai_cli}}"
 ---
 
-You're going to work on a Shortcut story: {{arg1}}
+You're going to work on a Linear issue: {{arg1}}
 
-Review the story details using the `$ short story [story ID]` CLI and come up with a plan for implementation.
-We are on that branch in a git worktree, do not switch branches unless the story instructions say otherwise.
+Read the issue with the Linear tools (`get_issue`, then `list_comments` for its discussion) and come up with a plan for implementation.
+We are on the issue's branch in a git worktree, do not switch branches unless the issue instructions say otherwise. The branch name carries the issue identifier, so Linear links the PR to the issue on its own; also put the identifier in the PR title.
+Do not change the issue in Linear (state, assignee, comments, description) without my explicit yes.
 Use the `/open-pull-request` skill to open a PR.
 Use the `/watch-pr` skill to monitor the PR for CI results and review feedback.
 If CI fails, use the `/ci-failures` skill to get details and fix them.

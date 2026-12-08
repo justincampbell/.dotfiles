@@ -32,6 +32,7 @@
 - Git config automation in install script
 - Rex: `rex/init.lua` (linked by install.sh) holds keys and actions; the Mac app's own settings live in its preferences and are captured in `rex/app-settings.sh` (run once on a new Mac, Rex quit). Refresh that file when Rex settings change. `rex/tidy.lua` (pinned sessions and tabs first, then alphabetical) runs always as the `com.dotfiles.rex-tidy` launch agent that install.sh loads; log in /tmp/rex-tidy.log
 - `WORKFLOW_BRIEF=<file>` appends a launcher's brief (what to build, what is decided, where results go) to any workflow prompt
+- `WORKFLOW_REPO=<org/repo> start-workflow start-linear-issue <issue URL>` starts a worker on a Linear issue's own branch (`branchName`, minus its `user/` prefix); without `WORKFLOW_REPO`, `handle-workflow-url` and the Rex menu ask with a picker of clones under `~/Code/<org>/` (linked PRs' repos first, then the team's last pick, remembered in `~/.local/state/workflows/linear-team-repos`)
 - A workflow launched from a planning window (or with `WORKFLOW_PLANNER=<claude name>`) gets a "Planning session" section, and `_system.md` routes its decisions and reviews to that session by `SendMessage` instead of refocus
 - Scripts that run for hours or days (`wait-for-wake`) wrap their body in `{ ... }`: bash reads a running script from disk, so an edit would corrupt copies already running
 
