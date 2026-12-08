@@ -1,13 +1,13 @@
 #!/bin/bash
 # Planning choices for the Rex picker (the workflow_planning action in rex/init.lua): the
-# Assistant, recent local dirs, and active Shortcut epics/objectives.
+# Assistant, recent local dirs, and active Linear projects/initiatives.
 # Usage: planning-picker --json      the choices: [{kind, id, name, state, started, target}],
 #                                    where target is the argument start-planning takes
-#        planning-picker --cache     fresh, stale, or none: whether --json has to wait on Shortcut
-#        planning-picker --refresh   refetch Shortcut into the cache
+#        planning-picker --cache     fresh, stale, or none: whether --json has to wait on Linear
+#        planning-picker --refresh   refetch Linear into the cache
 #
 # --json reads a stale cache as is and refreshes it in the background; only with no cache
-# does it wait on Shortcut, and the picker shows a loading popup for that.
+# does it wait on Linear, and the picker shows a loading popup for that.
 
 set -euo pipefail
 
@@ -18,31 +18,31 @@ export PATH="$HOME/.dotfiles/bin:$HOME/.dotfiles/workflows/tasks:$HOME/.local/bi
 [ -f "$HOME/.profile.local" ] && source "$HOME/.profile.local"
 
 planning_dir="${WORKFLOW_PLANNING_DIR:?Set WORKFLOW_PLANNING_DIR in ~/.profile.local}"
-workspace="${WORKFLOW_SHORTCUT_WORKSPACE:-}"
+source "$(dirname "$0")/../shared.sh"
 
 cache_dir="${TMPDIR:-/tmp}/planning-picker-cache"
 cache_file="$cache_dir/entities.tsv"
+workspace_file="$cache_dir/workspace"
 cache_ttl=600
 
-# Active (not archived, not completed) epics + objectives as
-# TSV: type<TAB>id<TAB>name<TAB>state, sorted by recency.
+# Active projects and initiatives as TSV: type<TAB>slug<TAB>name<TAB>state, most recently
+# updated first, where slug is the URL's last segment. Also saves the workspace's URL key.
 fetch_entities() {
-    local epics objectives
-    epics=$(short api /epics 2>/dev/null) || epics=""
-    objectives=$(short api /objectives 2>/dev/null) || objectives=""
-    local jq_filter='
-        [.[] | select(.archived==false and .completed_at==null)]
-        | sort_by(.updated_at) | reverse
-        | .[] | [$type, (.id|tostring),
-                 (.name // "" | gsub("[\t\n\r]"; " ")),
-                 (.state // "")] | @tsv'
-    {
-        [ -n "$epics" ] && echo "$epics" | jq -r --arg type epic "$jq_filter"
-        [ -n "$objectives" ] && echo "$objectives" | jq -r --arg type objective "$jq_filter"
-    }
+    local data
+    data=$(linear_api '{
+        organization { urlKey }
+        projects(first: 250, orderBy: updatedAt, filter: {status: {type: {nin: ["completed", "canceled"]}}}) { nodes { name url status { name } } }
+        initiatives(first: 100, orderBy: updatedAt, filter: {status: {neq: "Completed"}}) { nodes { name url status } }
+    }' 2>/dev/null) || return 0
+    mkdir -p "$cache_dir"
+    jq -r '.organization.urlKey' <<< "$data" > "$workspace_file"
+    jq -r '
+        ([.projects.nodes[] | ["project", .name, .url, .status.name]],
+         [.initiatives.nodes[] | ["initiative", .name, .url, .status]])
+        | .[] | [.[0], (.[2] | split("/") | last), (.[1] | gsub("[\t\n\r]"; " ")), .[3]] | @tsv' <<< "$data"
 }
 
-# Keeps the old cache when Shortcut is unreachable.
+# Keeps the old cache when Linear is unreachable.
 refresh_cache() {
     local fresh tmp
     fresh=$(fetch_entities)
@@ -71,29 +71,25 @@ load_entities() {
     return 0
 }
 
-# List local planning dirs as: mtime<TAB>type<TAB>id<TAB>dirname
+# List local planning dirs as: mtime<TAB>type<TAB>slug<TAB>dirname
 list_local() {
-    local kind type d base id
-    for kind in Epics Objectives; do
-        [ "$kind" = Epics ] && type=epic || type=objective
-        [ -d "$planning_dir/$kind" ] || continue
-        for d in "$planning_dir/$kind"/*/; do
+    local type d
+    for type in project initiative; do
+        [ -d "$planning_dir/${type}s" ] || continue
+        for d in "$planning_dir/${type}s"/*/; do
             [ -d "$d" ] || continue
-            base=$(basename "$d")
-            id="${base%%-*}"
-            [[ "$id" =~ ^[0-9]+$ ]] || continue
-            printf '%s\t%s\t%s\t%s\n' "$(stat -f %m "$d")" "$type" "$id" "$base"
+            printf '%s\t%s\t%s\t%s\n' "$(stat -f %m "$d")" "$type" "$(basename "$d")" "$(basename "$d")"
         done
     done
 }
 
 # Choices as kind<TAB>id<TAB>started<TAB>name<TAB>state: the Assistant, recent local
-# dirs (started), then active Shortcut items not yet started.
+# dirs (started), then active Linear items not yet started.
 list_choices() {
     local entities_file
     entities_file=$(mktemp)
     load_entities > "$entities_file"
-    printf 'assistant\t-\t1\tAssistant\t\n'
+    printf 'assistant\t-\t1\tassistant\t\n'
     list_local | sort -t$'\t' -k1,1nr | awk -F'\t' -v OFS='\t' '
         FILENAME == ARGV[1] {
             if ($1 != "") { k = $1 "/" $2; name[k] = $3; state[k] = $4; order[++n] = k; kind[n] = $1; id[n] = $2 }
@@ -103,7 +99,7 @@ list_choices() {
             k = $2 "/" $3
             if (k in seen) next
             seen[k] = 1; nm = name[k]
-            if (nm == "") { nm = index($4, "-") ? substr($4, index($4, "-") + 1) : ""; gsub("-", " ", nm) }
+            if (nm == "") { nm = $4; sub(/-[^-]*$/, "", nm); gsub("-", " ", nm) }
             print $2, $3, 1, (nm == "" ? "(no title)" : nm), state[k]
         }
         END { for (j = 1; j <= n; j++) if (!(order[j] in seen)) print kind[j], id[j], 0, (name[order[j]] == "" ? "(no title)" : name[order[j]]), state[order[j]] }
@@ -113,9 +109,10 @@ list_choices() {
 
 case "${1:-}" in
     --json)
-        list_choices | jq -Rn --arg ws "$workspace" '[inputs | split("\t") | {
+        choices=$(list_choices)
+        jq -Rn --arg ws "$(cat "$workspace_file" 2>/dev/null || echo linear)" '[inputs | split("\t") | {
             kind: .[0], id: (if .[1] == "-" then null else .[1] end), started: (.[2] == "1"), name: .[3], state: (.[4] // "")
-        } | .target = (if .kind == "assistant" then "assistant" else "https://app.shortcut.com/\($ws)/\(.kind)/\(.id)" end)]' ;;
+        } | .target = (if .kind == "assistant" then "assistant" else "https://linear.app/\($ws)/\(.kind)/\(.id)" end)]' <<< "$choices" ;;
     --cache) cache_state ;;
     --refresh) refresh_cache ;;
     *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;

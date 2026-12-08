@@ -1,6 +1,6 @@
 #!/bin/bash
 # Bring the day up after a reboot: the refocus queue in the Review session, the Assistant and a planning
-# tab for every remembered epic/objective still open in Shortcut, whatever work/morning.sh adds (portal),
+# tab for every remembered Linear project/initiative still open, whatever work/morning.sh adds,
 # then the tools session. Tabs parked in wait-for-wake are only listed unless --parked restores them.
 # Idempotent: anything already running is left alone. Never moves the user's view.
 # Usage: morning [--dry-run] [--parked]
@@ -37,8 +37,6 @@ run() {
 }
 
 [ -f "$work_dir/morning.sh" ] && source "$work_dir/morning.sh"
-workspace="${WORKFLOW_SHORTCUT_WORKSPACE:-}"
-
 ensure_refocus() {
     say "Review"
     local sid
@@ -52,29 +50,26 @@ ensure_refocus() {
     fi
 }
 
-entity_open() {
-    local type="$1" id="$2" path json
-    [ "$type" = epic ] && path="/epics/$id" || path="/milestones/$id"
-    json=$(short api "$path" 2>/dev/null) || return 0
-    [ "$(jq -r '(.archived or .completed) | not' <<< "$json")" != false ]
-}
-
 start_planning_tabs() {
     say "Planning"
-    note "Assistant"
-    run start-planning assistant || skipped+=("planning Assistant: start-planning failed")
-    [ -n "$workspace" ] || { note "WORKFLOW_SHORTCUT_WORKSPACE is unset, skipping"; return; }
-    local key type id name
+    note "assistant"
+    run start-planning assistant || skipped+=("planning assistant: start-planning failed")
+    [ -n "${LINEAR_API_KEY:-}" ] || { note "LINEAR_API_KEY is unset, skipping planning tabs"; return; }
+    local key type slug name entity
     while IFS=$'\t' read -r key name; do
-        [[ "$key" =~ ^(epic|objective)-([0-9]+)$ ]] || continue
+        [[ "$key" =~ ^(project|initiative)-(.+)$ ]] || continue
         type="${BASH_REMATCH[1]}"
-        id="${BASH_REMATCH[2]}"
-        if ! entity_open "$type" "$id"; then
-            note "$name: done in Shortcut, skipping (drop $key from $claude_session_names_file to stop checking)"
+        slug="${BASH_REMATCH[2]}"
+        if ! entity=$(linear_entity "$type" "$slug" 2>/dev/null); then
+            note "$name: not found in Linear, skipping"
+            continue
+        fi
+        if [ "$(jq -r .done <<< "$entity")" = true ]; then
+            note "$name: done in Linear, skipping (drop $key from $claude_session_names_file to stop checking)"
             continue
         fi
         note "$name"
-        run start-planning "https://app.shortcut.com/$workspace/$type/$id" \
+        run start-planning "$(jq -r .url <<< "$entity")" \
             || skipped+=("planning $name: start-planning failed")
     done < <(awk -F'\t' '{ last[$1] = $2; if (!seen[$1]++) order[++n] = $1 } END { for (i = 1; i <= n; i++) print order[i] "\t" last[order[i]] }' "$claude_session_names_file" 2>/dev/null)
 }

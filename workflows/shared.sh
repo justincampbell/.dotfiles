@@ -106,6 +106,44 @@ ensure_planning_session() {
     rex_ensure_session planning "$(cd "$1" && pwd)"
 }
 
+# Run a Linear GraphQL query and print its data; fails on any error.
+# Usage: linear_api <query> [variables-json]
+linear_api() {
+    [ -n "${LINEAR_API_KEY:-}" ] || { echo "Set LINEAR_API_KEY in ~/.profile.local" >&2; return 1; }
+    local vars="${2:-}" body response
+    [ -n "$vars" ] || vars='{}'
+    body=$(jq -nc --arg q "$1" --argjson v "$vars" '{query: $q, variables: $v}')
+    response=$(curl -sS --max-time 20 https://api.linear.app/graphql \
+        -H "Authorization: $LINEAR_API_KEY" -H 'Content-Type: application/json' --data "$body") || return 1
+    if ! jq -e '(.errors | not) and .data' > /dev/null 2>&1 <<< "$response"; then
+        jq -r '.errors[0].message // "Linear API error"' <<< "$response" >&2 2>/dev/null || echo "Linear API error" >&2
+        return 1
+    fi
+    jq '.data' <<< "$response"
+}
+
+# Print "<project|initiative> <slug>" for a Linear project or initiative URL, where <slug> is
+# the URL's name-plus-short-ID segment (blueprint-rest-api-3fa9c1d2); fails for other URLs.
+linear_entity_from_url() {
+    [[ "$1" =~ linear\.app/[^/]+/(project|initiative)/([^/?#]+) ]] || return 1
+    echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+}
+
+# Print a Linear project or initiative as JSON {name, url, state, done}.
+# Usage: linear_entity <project|initiative> <slug>
+linear_entity() {
+    local type="$1" slug_id="${2##*-}" query
+    if [ "$type" = project ]; then
+        query='query($s: String!) { r: projects(first: 1, filter: {slugId: {eq: $s}}) { nodes { name url status { name type } } } }'
+        linear_api "$query" "$(jq -nc --arg s "$slug_id" '{s: $s}')" \
+            | jq -e '.r.nodes[0] | select(.) | {name, url, state: .status.name, done: (.status.type == "completed" or .status.type == "canceled")}'
+    else
+        query='query($s: String!) { r: initiatives(first: 1, filter: {slugId: {eq: $s}}) { nodes { name url status } } }'
+        linear_api "$query" "$(jq -nc --arg s "$slug_id" '{s: $s}')" \
+            | jq -e '.r.nodes[0] | select(.) | {name, url, state: .status, done: (.status == "Completed")}'
+    fi
+}
+
 # A stable short id for a Google Calendar event URL (edit or view); fails for other URLs.
 # The eid is URL-safe base64 of "<event-id> <organizer-email>", decoded best-effort; the
 # meeting session does the real lookup.

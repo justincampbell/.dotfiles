@@ -48,7 +48,7 @@ rex_action() {
 workflow_name=""
 
 case "$url" in
-    *app.shortcut.com/*/epic/*|*app.shortcut.com/*/objective/*)
+    *linear.app/*/project/*|*linear.app/*/initiative/*)
         # Asks for a new entity's Claude name, then starts it
         rex_action workflow_planning target="$url"
         exit 0

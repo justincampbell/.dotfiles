@@ -1,7 +1,7 @@
 #!/bin/bash
-# Start a planning tab for a Shortcut epic or objective, or the Assistant (a Claude in the
-# vault with no entity), in the Planning Rex session
-# Usage: start-planning [--name NAME] <shortcut-epic-or-objective-url|assistant>
+# Start a planning tab for a Linear project or initiative, or the Assistant (a Claude in the
+# vault with no entity), in the planning Rex session
+# Usage: start-planning [--name NAME] <linear-project-or-initiative-url|assistant>
 #        start-planning --suggest-name <url|assistant>   JSON {remembered, suggestion} for
 #                                                       Claude's --name; starts nothing
 # Without --name, a new entity's name is asked on a tty, else the suggestion is used.
@@ -20,7 +20,7 @@ source "$SCRIPT_DIR/../shared.sh"
 source "$SCRIPT_DIR/../layout.sh"
 
 usage() {
-    echo "Usage: $0 [--name NAME | --suggest-name] <shortcut-epic-or-objective-url|assistant>" >&2
+    echo "Usage: $0 [--name NAME | --suggest-name] <linear-project-or-initiative-url|assistant>" >&2
     exit 1
 }
 
@@ -78,26 +78,22 @@ open_planning_tab() {
 
 if [ "$url" = assistant ]; then
     key="planning:assistant"
-    [ "$suggest" = true ] && print_name_suggestion assistant Assistant "$key"
+    [ "$suggest" = true ] && print_name_suggestion assistant assistant "$key"
     if [ -n "$(ai_block_for "$key")" ]; then
         echo "Assistant tab already exists" >&2
         exit 0
     fi
-    claude_name=$(planning_claude_name assistant Assistant Assistant)
+    claude_name=$(planning_claude_name assistant assistant assistant)
     ai_cli="${WORKFLOW_AI_CLI:-claude} --name $(printf '%q' "$claude_name") --dangerously-load-development-channels plugin:refocus@refocus"
     open_planning_tab "$key" assistant "$ai_cli" "$ai_cli" > /dev/null
     exit 0
 fi
 
-# Parse URL to determine entity type and ID
-if [[ "$url" =~ /epic/([0-9]+) ]]; then
-    entity_type="epic"
-    entity_id="${BASH_REMATCH[1]}"
-elif [[ "$url" =~ /objective/([0-9]+) ]]; then
-    entity_type="objective"
-    entity_id="${BASH_REMATCH[1]}"
-else
-    echo "Error: URL must be a Shortcut epic or objective URL" >&2
+# The URL's last segment is the entity's name slug plus its short ID, so the folder and the
+# default Claude name need no Linear call
+read -r entity_type entity_id <<< "$(linear_entity_from_url "$url" || true)"
+if [ -z "${entity_id:-}" ]; then
+    echo "Error: URL must be a Linear project or initiative URL" >&2
     exit 1
 fi
 
@@ -108,37 +104,15 @@ if [ "$suggest" = false ] && [ -n "$(ai_block_for "$key")" ]; then
     exit 0
 fi
 
-# Fetch entity name from Shortcut for the default Claude name
-if [ "$suggest" = true ] && [ -n "$(remembered_claude_session_name "$entity_key")" ]; then
-    print_name_suggestion "$entity_key" "" "$key"
-elif [ "$entity_type" = "epic" ]; then
-    entity_name=$(short api "/epics/${entity_id}" 2>/dev/null | jq -r '.name // empty' || true)
-elif [ "$entity_type" = "objective" ]; then
-    entity_name=$(short api "/milestones/${entity_id}" 2>/dev/null | jq -r '.name // empty' || true)
-fi
-
-if [ -n "${entity_name:-}" ]; then
-    default_name=$(humanize-git-branch "$(slugify_branch_name "$entity_name")" | tr ' ' '-')
-else
-    default_name="${entity_type}-${entity_id}"
-fi
+default_name="${entity_id%-*}"
 [ "$suggest" = true ] && print_name_suggestion "$entity_key" "$default_name" "$key"
 
-echo "Planning ${entity_type} ${entity_id} (${default_name})..." >&2
+echo "Planning ${entity_type} ${default_name}..." >&2
 
-# Ensure planning repo exists
-mkdir -p "$planning_dir"
+mkdir -p "$planning_dir/${entity_type}s/$entity_id"
 if [ ! -d "$planning_dir/.git" ]; then
     echo "Initializing planning git repo..." >&2
     git -C "$planning_dir" init
-fi
-
-# Create entity directory, reusing an existing {id}-{slug} dir if present
-[ "$entity_type" = "epic" ] && kind_dir="Epics" || kind_dir="Objectives"
-entity_dir=$(find "$planning_dir/$kind_dir" -maxdepth 1 -type d \( -name "${entity_id}-*" -o -name "${entity_id}" \) 2>/dev/null | head -1)
-if [ -z "$entity_dir" ]; then
-    slug=$(slugify_branch_name "${entity_name:-}")
-    mkdir -p "$planning_dir/$kind_dir/${entity_id}${slug:+-$slug}"
 fi
 
 # The prompt sits beside the tab's state, so tabs started together never read each other's
@@ -157,7 +131,7 @@ available_tasks=$(list_available_tasks)
     awk '/^---$/{if(++c==2) f=1; next} f' "$workflow_prompt"
 } | sed "s|{{arg1}}|${url}|g" > "$prompt_path"
 
-claude_name=$(planning_claude_name "$entity_key" "$default_name" "${entity_name:-$entity_key}")
+claude_name=$(planning_claude_name "$entity_key" "$default_name" "$default_name")
 echo "Starting $claude_name..." >&2
 model=$(parse_frontmatter "$workflow_prompt" "model")
 effort=$(parse_frontmatter "$workflow_prompt" "effort")
@@ -166,4 +140,4 @@ ai_cli="${WORKFLOW_AI_CLI:-claude} --model '${model:-default}'"
 ai_cli="$ai_cli --name $(printf '%q' "$claude_name") --dangerously-load-development-channels plugin:refocus@refocus"
 open_planning_tab "$key" "$entity_key" "$ai_cli" "$ai_cli -- \"\$(cat $(printf '%q' "$prompt_path"))\"" > /dev/null
 
-echo "Started planning session for ${entity_type} ${entity_id}" >&2
+echo "Started planning session for ${entity_type} ${default_name}" >&2

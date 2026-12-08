@@ -150,27 +150,27 @@ local function while_loading(message, fn)
 end
 
 local function planning_item(c)
-  local kind = ({ epic = "Epic", objective = "Objective" })[c.kind]
+  local kind = ({ project = "Project", initiative = "Initiative" })[c.kind]
   local subtitle
-  if kind then subtitle = kind .. " " .. c.id .. (c.state ~= "" and (" · " .. c.state) or "") end
+  if kind then subtitle = kind .. (c.state ~= "" and (" · " .. c.state) or "") end
   local icon = c.kind == "assistant" and "person" or (c.started and "clock" or "document")
   return { id = c.target, title = c.name, subtitle = subtitle, icon = icon }
 end
 
--- Pick a planning tab (or take a Shortcut URL), ask for a new one's Claude name, and start it.
+-- Pick a planning tab (or take a Linear URL), ask for a new one's Claude name, and start it.
 local function planning_flow(ctx, target)
   if target == nil then
     local function load() return helper_json(ctx, { "planning", "items" }) end
     local choices
     if helper(ctx, { "planning", "cache" }) == "none" then
-      choices = while_loading("Loading epics and objectives from Shortcut…", load)
+      choices = while_loading("Loading projects and initiatives from Linear…", load)
     else
       choices = load()
     end
     local items = {}
-    -- rex.ui.pick takes at most 2,000; the oldest unstarted Shortcut items come last
+    -- rex.ui.pick takes at most 2,000; the oldest unstarted Linear items come last
     for i = 1, math.min(#choices, 2000) do items[i] = planning_item(choices[i]) end
-    target = rex.ui.pick{ title = "Planning", placeholder = "Filter planning sessions, epics, objectives", items = items }
+    target = rex.ui.pick{ title = "Planning", placeholder = "Filter planning sessions, projects, initiatives", items = items }
     if target == nil then return end
   end
   local s = helper_json(ctx, { "planning", "suggest", target })
@@ -300,7 +300,7 @@ rex.action{
   name = "workflow_planning",
   title = "Workflow: Planning…",
   category = "Workflow",
-  description = "Pick a planning tab, or start one for a Shortcut epic/objective URL (handle-workflow-url calls this)",
+  description = "Pick a planning tab, or start one for a Linear project/initiative URL (handle-workflow-url calls this)",
   args = { target = "string?" },
   run = function(ctx, args) return planning_flow(ctx, args.target) end,
 }
