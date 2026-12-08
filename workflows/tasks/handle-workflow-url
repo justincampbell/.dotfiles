@@ -1,11 +1,15 @@
 #!/bin/bash
 # Handle URLs by launching appropriate workflow
-# Usage: handle-workflow-url <url>
+# Usage: handle-workflow-url [url]   without a URL, uses Chrome's active tab (for a Shortcuts hotkey)
 #
 # Runs from refocus and other URL handlers with no terminal, so output goes to a tab in the
 # "background" Rex session, and questions to the Rex palette.
 
 set -euo pipefail
+
+# Shortcuts and other launchers start with only the system PATH
+export PATH="$HOME/.dotfiles/bin:$HOME/.dotfiles/workflows/tasks:$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+[ -f "$HOME/.profile.local" ] && source "$HOME/.profile.local"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 MENU="$SCRIPT_DIR/../menu"
@@ -16,8 +20,11 @@ source "$SCRIPT_DIR/../shared.sh"
 url="${1:-}"
 
 if [ -z "$url" ]; then
-    echo "Usage: $0 <url>" >&2
-    exit 1
+    url=$(osascript -e 'tell application "Google Chrome" to get URL of active tab of front window' 2>/dev/null || true)
+    if [ -z "$url" ]; then
+        osascript -e 'display notification "No active Chrome tab found" with title "Workflow"'
+        exit 1
+    fi
 fi
 
 q_url=$(printf '%q' "$url")
