@@ -71,9 +71,18 @@ open_planning_tab() {
     workflow_state_set "$key" .workflow_cli "$cli"
     workflow_state_set "$key" .status running
     type_window_command "$key" ai "$command"
-    # Callers exit before the warning shows; HUP must not take the watcher with them
-    ( trap '' HUP; accept_refocus_channel_warning "$block" ) > /dev/null 2>&1 &
+    if [ -n "${WORKFLOW_CLAUDE_CHANNELS:-}" ]; then
+        # Callers exit before the warning shows; HUP must not take the watcher with them
+        ( trap '' HUP; accept_refocus_channel_warning "$block" ) > /dev/null 2>&1 &
+    fi
     echo "$block"
+}
+
+# Claude's --dangerously-load-development-channels flag, only when WORKFLOW_CLAUDE_CHANNELS
+# names channels (such as plugin:refocus@refocus); some orgs block development channels.
+channel_flags() {
+    [ -n "${WORKFLOW_CLAUDE_CHANNELS:-}" ] || return 0
+    printf ' --dangerously-load-development-channels %s' "$WORKFLOW_CLAUDE_CHANNELS"
 }
 
 if [ "$url" = assistant ]; then
@@ -84,7 +93,7 @@ if [ "$url" = assistant ]; then
         exit 0
     fi
     claude_name=$(planning_claude_name assistant assistant assistant)
-    ai_cli="${WORKFLOW_AI_CLI:-claude} --name $(printf '%q' "$claude_name") --dangerously-load-development-channels plugin:refocus@refocus"
+    ai_cli="${WORKFLOW_AI_CLI:-claude} --name $(printf '%q' "$claude_name")$(channel_flags)"
     open_planning_tab "$key" assistant "$ai_cli" "$ai_cli" > /dev/null
     exit 0
 fi
@@ -137,7 +146,7 @@ model=$(parse_frontmatter "$workflow_prompt" "model")
 effort=$(parse_frontmatter "$workflow_prompt" "effort")
 ai_cli="${WORKFLOW_AI_CLI:-claude} --model '${model:-default}'"
 [ -n "$effort" ] && ai_cli="$ai_cli --effort '$effort'"
-ai_cli="$ai_cli --name $(printf '%q' "$claude_name") --dangerously-load-development-channels plugin:refocus@refocus"
+ai_cli="$ai_cli --name $(printf '%q' "$claude_name")$(channel_flags)"
 open_planning_tab "$key" "$entity_key" "$ai_cli" "$ai_cli -- \"\$(cat $(printf '%q' "$prompt_path"))\"" > /dev/null
 
 echo "Started planning session for ${entity_type} ${default_name}" >&2
