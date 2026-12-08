@@ -1,5 +1,6 @@
 brew "bat"
 brew "coreutils"
+brew "direnv"
 brew "fzf"
 brew "gh"
 brew "git"

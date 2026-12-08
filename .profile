@@ -97,5 +97,10 @@ fi
 # Machine-local overrides (not checked in)
 [[ -f ~/.profile.local ]] && source ~/.profile.local
 
+# direnv (after the prompt is set up, since it hooks PROMPT_COMMAND)
+if command -v direnv > /dev/null 2>&1; then
+  eval "$(direnv hook bash)"
+fi
+
 # reset return code to 0
 true
