@@ -68,6 +68,23 @@ ln -sfn ~/.dotfiles/nvim ~/.config/nvim
 mkdir -p ~/.config/ccstatusline
 ln -fs ~/.dotfiles/ccstatusline/settings.json ~/.config/ccstatusline/settings.json
 
+# Claude Code: tracked settings merged over the local file (claude/settings.json keys win), then plugins
+mkdir -p ~/.claude
+claude_settings=~/.claude/settings.json
+[ -f "$claude_settings" ] || echo '{}' > "$claude_settings"
+merged=$(jq -s '.[0] * .[1]' "$claude_settings" ~/.dotfiles/claude/settings.json)
+printf '%s\n' "$merged" > "$claude_settings"
+if [ -x "$(command -v claude)" ]; then
+  claude plugin marketplace add justincampbell/agent-plugins || true
+  if [ ! -d ~/Code/justincampbell/gh-watch ]; then
+    gh repo clone justincampbell/gh-watch ~/Code/justincampbell/gh-watch || true
+  fi
+  claude plugin marketplace add ~/Code/justincampbell/gh-watch/plugin || true
+  for plugin in gh-watch@gh-watch github-block-comments@justincampbell-agent-plugins; do
+    claude plugin install "$plugin" || true
+  done
+fi
+
 # Rex
 mkdir -p ~/.config/rex
 ln -fs ~/.dotfiles/rex/init.lua ~/.config/rex/init.lua
