@@ -26,6 +26,7 @@
 
 ## Key Patterns
 - Lazy.nvim for plugin management
+- Nix: global tools are listed in `nix/flake.nix` (one profile entry named `nix`). After editing it, `git add` it (flakes only see tracked files) and run `nix profile upgrade nix`; `nix flake update --flake ~/.dotfiles/nix` bumps versions and changes `flake.lock`
 - Modular Lua configs in `nvim/lua/plugins/`
 - Symlinks created by install script
 - Git config automation in install script

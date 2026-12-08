@@ -5,14 +5,15 @@ if [ -x "$(command -v brew)" ]; then
   brew bundle
 fi
 
-# Nix: flakes on, then global tools; projects bring their own through direnv's `use flake`
+# Nix: global tools from nix/flake.nix; projects bring their own through direnv's `use flake`
 mkdir -p ~/.config/nix
 ln -fs ~/.dotfiles/nix/nix.conf ~/.config/nix/nix.conf
 if [ -x "$(command -v nix)" ]; then
-  installed=$(nix profile list --json | jq -r '.elements | keys[]')
-  for package in go nix-direnv; do
-    echo "$installed" | grep -qx "$package" || nix profile add "nixpkgs#$package"
-  done
+  if nix profile list --json | jq -e '.elements | has("nix")' > /dev/null; then
+    nix profile upgrade nix
+  else
+    nix profile add ~/.dotfiles/nix
+  fi
 fi
 
 # gh extensions, linked from a clone in ~/Code/<owner>/<repo> when there is one
