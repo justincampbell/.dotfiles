@@ -85,6 +85,16 @@ channel_flags() {
     printf ' --dangerously-load-development-channels %s' "$WORKFLOW_CLAUDE_CHANNELS"
 }
 
+# The Assistant's start-up prompt, beside its tab state; prints the file's path.
+# Usage: write_prompt <state-key> <prompt-file>
+write_prompt() {
+    local path
+    path="$(dirname "$(workflow_state_file "$1")")/prompt.md"
+    mkdir -p "$(dirname "$path")"
+    awk '/^---$/{if(++c==2) f=1; next} f' "$2" > "$path"
+    echo "$path"
+}
+
 if [ "$url" = assistant ]; then
     key="planning:assistant"
     [ "$suggest" = true ] && print_name_suggestion assistant assistant "$key"
@@ -93,8 +103,9 @@ if [ "$url" = assistant ]; then
         exit 0
     fi
     claude_name=$(planning_claude_name assistant assistant assistant)
+    prompt_path=$(write_prompt "$key" "$SCRIPT_DIR/../prompts/start-assistant.md")
     ai_cli="${WORKFLOW_AI_CLI:-claude} --name $(printf '%q' "$claude_name")$(channel_flags)"
-    open_planning_tab "$key" assistant "$ai_cli" "$ai_cli" > /dev/null
+    open_planning_tab "$key" assistant "$ai_cli" "$ai_cli -- \"\$(cat $(printf '%q' "$prompt_path"))\"" > /dev/null
     exit 0
 fi
 
