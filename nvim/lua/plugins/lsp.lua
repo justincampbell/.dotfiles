@@ -29,23 +29,19 @@ return {
 
             vim.lsp.enable('vtsls')
 
-            -- Ruby formatting: ruby-lsp formats via rubocop when rubocop is in the
-            -- project's bundle. Otherwise fall back to the global rubocop with only
-            -- the Layout cops, so scratch files still get whitespace/indent fixes
-            -- without any style rewrites.
-            local function format_ruby(bufnr)
-                if #vim.lsp.get_clients({ bufnr = bufnr, method = 'textDocument/formatting' }) > 0 then
-                    vim.lsp.buf.format({ bufnr = bufnr, timeout_ms = 5000 })
-                    return
-                end
+            -- Only attaches in projects with an ESLint config; uses the project's eslint.
+            vim.lsp.enable('eslint')
+
+            -- Pipe the buffer through cmd (run from the file's directory) and swap
+            -- in its stdout. Exit codes above max_code mean the formatter failed.
+            local function pipe_buffer(bufnr, cmd, max_code)
                 local name = vim.api.nvim_buf_get_name(bufnr)
                 local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
                 local res = vim.system(
-                    { 'mise', 'exec', '--', 'rubocop', '-a', '--only', 'Layout', '--stdin', name, '--stderr', '--format', 'quiet' },
+                    cmd,
                     { cwd = vim.fs.dirname(name), stdin = table.concat(lines, '\n') .. '\n', text = true }
                 ):wait(10000)
-                -- exit 1 = offenses left (or syntax error, in which case stdout echoes the input)
-                if res.code > 1 or not res.stdout or res.stdout == '' then
+                if res.code > max_code or not res.stdout or res.stdout == '' then
                     return
                 end
                 local new = vim.split(res.stdout, '\n', { plain = true })
@@ -59,19 +55,90 @@ return {
                 end
             end
 
+            -- Ruby formatting: ruby-lsp formats via rubocop when rubocop is in the
+            -- project's bundle. Otherwise fall back to the global rubocop with only
+            -- the Layout cops, so scratch files still get whitespace/indent fixes
+            -- without any style rewrites.
+            local function format_ruby(bufnr)
+                if #vim.lsp.get_clients({ bufnr = bufnr, method = 'textDocument/formatting' }) > 0 then
+                    vim.lsp.buf.format({ bufnr = bufnr, timeout_ms = 5000 })
+                    return
+                end
+                local name = vim.api.nvim_buf_get_name(bufnr)
+                -- exit 1 = offenses left (or syntax error, in which case stdout echoes the input)
+                pipe_buffer(bufnr,
+                    { 'mise', 'exec', '--', 'rubocop', '-a', '--only', 'Layout', '--stdin', name, '--stderr', '--format', 'quiet' },
+                    1)
+            end
+
+            -- JS/TS formatting: the project's own prettier, but only when the project
+            -- uses prettier (a config file, or prettier in a package.json), not just
+            -- when some dependency pulled it into node_modules. Without it, nothing
+            -- runs on save and <Leader>= falls back to the LSP formatter.
+            local prettier_configs = {
+                '.prettierrc', '.prettierrc.cjs', '.prettierrc.js', '.prettierrc.json', '.prettierrc.json5',
+                '.prettierrc.mjs', '.prettierrc.toml', '.prettierrc.ts', '.prettierrc.yaml', '.prettierrc.yml',
+                'prettier.config.cjs', 'prettier.config.js', 'prettier.config.mjs', 'prettier.config.ts',
+            }
+
+            local function find_prettier(path)
+                local configured = vim.fs.root(path, prettier_configs) ~= nil
+                local bin
+                for dir in vim.fs.parents(path) do
+                    if not bin and vim.fn.executable(dir .. '/node_modules/.bin/prettier') == 1 then
+                        bin = dir .. '/node_modules/.bin/prettier'
+                    end
+                    local pkg = dir .. '/package.json'
+                    if not configured and vim.fn.filereadable(pkg) == 1 then
+                        local ok, json = pcall(vim.json.decode, table.concat(vim.fn.readfile(pkg), '\n'))
+                        if ok and type(json) == 'table' then
+                            configured = json.prettier ~= nil
+                                or (type(json.dependencies) == 'table' and json.dependencies.prettier ~= nil)
+                                or (type(json.devDependencies) == 'table' and json.devDependencies.prettier ~= nil)
+                        end
+                    end
+                    if bin and configured then
+                        return bin
+                    end
+                end
+            end
+
+            local function format_js(bufnr, on_save)
+                local name = vim.api.nvim_buf_get_name(bufnr)
+                local prettier = find_prettier(name)
+                if prettier then
+                    -- Run through mise so the project's Node is used. Files in
+                    -- .prettierignore come back unchanged.
+                    pipe_buffer(bufnr, { 'mise', 'exec', '--', prettier, '--stdin-filepath', name }, 0)
+                elseif not on_save then
+                    vim.lsp.buf.format({ bufnr = bufnr, timeout_ms = 5000 })
+                end
+            end
+
             -- FileType re-fires on :e, so clear the buffer's hook before re-adding it
-            local fmt_group = vim.api.nvim_create_augroup('RubyFormat', { clear = true })
+            local fmt_group = vim.api.nvim_create_augroup('FormatOnSave', { clear = true })
+
+            local formatters = {
+                javascript = format_js,
+                javascriptreact = format_js,
+                json = format_js,
+                jsonc = format_js,
+                ruby = format_ruby,
+                typescript = format_js,
+                typescriptreact = format_js,
+            }
 
             vim.api.nvim_create_autocmd('FileType', {
-                pattern = 'ruby',
+                pattern = vim.tbl_keys(formatters),
                 callback = function(args)
-                    vim.keymap.set('n', '<Leader>=', function() format_ruby(args.buf) end,
+                    local format = formatters[args.match]
+                    vim.keymap.set('n', '<Leader>=', function() format(args.buf, false) end,
                         { buffer = args.buf, desc = 'Format buffer' })
                     vim.api.nvim_clear_autocmds({ group = fmt_group, buffer = args.buf })
                     vim.api.nvim_create_autocmd('BufWritePre', {
                         group = fmt_group,
                         buffer = args.buf,
-                        callback = function() format_ruby(args.buf) end,
+                        callback = function() format(args.buf, true) end,
                     })
                 end,
             })
@@ -108,6 +175,7 @@ return {
                 'WhoIsSethDaniel/mason-tool-installer.nvim',
                 opts = {
                     ensure_installed = {
+                        "eslint",
                         "gopls",
                         "lua_ls",
                         "vtsls",

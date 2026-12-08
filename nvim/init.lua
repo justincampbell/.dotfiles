@@ -123,3 +123,12 @@ vim.api.nvim_create_autocmd("FileType", {
         vim.opt_local.wrap = true
     end,
 })
+
+-- 2-space indent for JS/TS and JSON (a project's .editorconfig still wins)
+vim.api.nvim_create_autocmd("FileType", {
+    pattern = { "javascript", "javascriptreact", "json", "jsonc", "typescript", "typescriptreact" },
+    callback = function()
+        vim.opt_local.shiftwidth = 2
+        vim.opt_local.tabstop = 2
+    end,
+})
