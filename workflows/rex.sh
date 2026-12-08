@@ -13,17 +13,50 @@ rex_session_id() {
 }
 
 # Print the ID of the Rex session labeled <label>, creating it in <dir> if missing.
-# The new session's first tab is a shell named "shell".
+# A Rex session can't start empty, so a new one's first tab is a shell named "shell"; the
+# next rex_new_tab in that session takes it over instead of leaving it beside its own tab.
 # Usage: rex_ensure_session <label> <dir>
 rex_ensure_session() {
-    local label="$1" dir="$2" id
+    local label="$1" dir="$2" id created
     rex_require_dir "$dir" || return 1
     id=$(rex_session_id "$label")
     if [ -z "$id" ]; then
-        id=$(rex new "$label" -c "$dir" --window shell --json | jq -er '.session_id') || return 1
+        created=$(rex new "$label" -c "$dir" --window shell --json) || return 1
+        id=$(jq -er .session_id <<< "$created") || return 1
+        rex_mark_starting_shell "$id" "$(jq -r '.initial_windows[0].block_ids[0] // empty' <<< "$created")" "$dir"
         echo "Created Rex session $label" >&2
     fi
     echo "$id"
+}
+
+# The untouched first shell of a session rex_ensure_session created: one file per session
+# holding the block and its directory, consumed by the next rex_new_tab there.
+rex_starting_shell_file() {
+    echo "$workflow_state_root/../starting-shells/$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '-')"
+}
+
+rex_mark_starting_shell() {
+    local file
+    [ -n "$2" ] || return 0
+    file=$(rex_starting_shell_file "$1")
+    mkdir -p "$(dirname "$file")"
+    printf '%s\t%s\n' "$2" "$(cd "$3" && pwd -P)" > "$file"
+}
+
+# Print the session's starting shell block and forget it, when it is still a shell at a
+# prompt in <dir>; print nothing otherwise.
+# Usage: rex_take_starting_shell <session-id> <dir>
+rex_take_starting_shell() {
+    local file block dir cwd
+    file=$(rex_starting_shell_file "$1")
+    [ -f "$file" ] || return 0
+    IFS=$'\t' read -r block dir < "$file"
+    rm -f "$file"
+    [ "$dir" = "$(cd "$2" && pwd -P)" ] || return 0
+    rex_block_exists "$block" && rex_at_shell "$block" || return 0
+    cwd=$(rex block call -s "$block" -b "$block" process 2>/dev/null | jq -r '.foreground.cwd // empty')
+    [ -n "$cwd" ] && [ "$(cd "$cwd" 2>/dev/null && pwd -P)" = "$dir" ] || return 0
+    echo "$block"
 }
 
 # The Rex session a directory's work belongs to: the repo's main checkout name, so every
@@ -37,10 +70,15 @@ project_session_label() {
 # Open a tab in a session and print its first block ID. The block runs a login shell;
 # type commands into it with rex_type so it stays a shell after they exit.
 # An empty name leaves the tab unlabeled, so Rex shows the terminal title (Claude's --name).
+# In a session rex_ensure_session just created, this takes over its starting shell tab.
 # Usage: rex_new_tab <session-id> <name> <dir>
 rex_new_tab() {
     rex_require_dir "$3" || return 1
-    local name=()
+    local name=() block
+    block=$(rex_take_starting_shell "$1" "$3")
+    if [ -n "$block" ]; then
+        rex_rename_tab "$block" "$2" && echo "$block" && return 0
+    fi
     [ -n "$2" ] && name=("$2")
     rex window new -s "$1" ${name[@]+"${name[@]}"} -c "$3" --focus=false --json | jq -er '.block_ids[0]'
 }
