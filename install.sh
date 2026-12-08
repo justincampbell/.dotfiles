@@ -53,9 +53,7 @@ ln -fs ~/.dotfiles/.profile ~/.profile
 ln -fs ~/.dotfiles/.rdebugrc ~/.rdebugrc
 ln -fs ~/.dotfiles/gitignore ~/.gitignore
 
-if [ ! -d ~/.dotfiles/.git_templates ]; then
-  ln -fs ~/.dotfiles/.git_templates ~/.git_templates
-fi
+ln -sfn ~/.dotfiles/.git_templates ~/.git_templates
 
 # direnv
 mkdir -p ~/.config/direnv
