@@ -166,7 +166,9 @@ return {
         dependencies = {
             {
                 'williamboman/mason.nvim',
-                opts = {}
+                -- Tools already on PATH (e.g. gopls from a project's Nix shell)
+                -- win over Mason's copies, which are only a fallback.
+                opts = { PATH = "append" }
             },
 
             'williamboman/mason-lspconfig.nvim',
