@@ -14,6 +14,8 @@ if [ -x "$(command -v nix)" ]; then
   else
     nix profile add ~/.dotfiles/nix
   fi
+else
+  echo "Nix is missing, so Go and Node won't be installed: run curl --proto '=https' --tlsv1.2 -L https://nixos.org/nix/install | sh, open a new shell, and re-run install.sh" >&2
 fi
 
 # gh extensions, linked from a clone in ~/Code/<owner>/<repo> when there is one
