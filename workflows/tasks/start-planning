@@ -58,7 +58,7 @@ planning_claude_name() {
     fi
 }
 
-planning_dir="${WORKFLOW_PLANNING_DIR:-$HOME/Code/huntresslabs/Planning}"
+planning_dir="${WORKFLOW_PLANNING_DIR:?Set WORKFLOW_PLANNING_DIR in ~/.profile.local}"
 
 # Open an unlabeled Claude tab (Rex shows its --name) in the Planning session and print its block.
 # planning_entity is the key claude_session_name remembers the --name under.

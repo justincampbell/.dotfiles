@@ -17,8 +17,8 @@ export PATH="$HOME/.dotfiles/bin:$HOME/.dotfiles/workflows/tasks:$HOME/.local/bi
 # Source machine-local env (WORKFLOW_PLANNING_DIR, etc.)
 [ -f "$HOME/.profile.local" ] && source "$HOME/.profile.local"
 
-planning_dir="${WORKFLOW_PLANNING_DIR:-$HOME/Code/huntresslabs/Planning}"
-workspace="${WORKFLOW_SHORTCUT_WORKSPACE:-huntress}"
+planning_dir="${WORKFLOW_PLANNING_DIR:?Set WORKFLOW_PLANNING_DIR in ~/.profile.local}"
+workspace="${WORKFLOW_SHORTCUT_WORKSPACE:-}"
 
 cache_dir="${TMPDIR:-/tmp}/planning-picker-cache"
 cache_file="$cache_dir/entities.tsv"
