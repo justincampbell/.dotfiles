@@ -5,6 +5,16 @@ if [ -x "$(command -v brew)" ]; then
   brew bundle
 fi
 
+# Nix: flakes on, then global tools; projects bring their own through direnv's `use flake`
+mkdir -p ~/.config/nix
+ln -fs ~/.dotfiles/nix/nix.conf ~/.config/nix/nix.conf
+if [ -x "$(command -v nix)" ]; then
+  installed=$(nix profile list --json | jq -r '.elements | keys[]')
+  for package in go nix-direnv; do
+    echo "$installed" | grep -qx "$package" || nix profile add "nixpkgs#$package"
+  done
+fi
+
 # gh extensions, linked from a clone in ~/Code/<owner>/<repo> when there is one
 if [ -x "$(command -v gh)" ]; then
   for extension in dlvhdr/gh-dash github/gh-stack justincampbell/gh-statusline justincampbell/gh-watch; do
@@ -45,6 +55,10 @@ ln -fs ~/.dotfiles/gitignore ~/.gitignore
 if [ ! -d ~/.dotfiles/.git_templates ]; then
   ln -fs ~/.dotfiles/.git_templates ~/.git_templates
 fi
+
+# direnv
+mkdir -p ~/.config/direnv
+ln -fs ~/.dotfiles/direnv/direnvrc ~/.config/direnv/direnvrc
 
 # Vim
 ln -sfn ~/.dotfiles/nvim ~/.config/nvim
