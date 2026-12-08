@@ -2,6 +2,11 @@ return {
     {
         "nvim-treesitter/nvim-treesitter",
 
+        -- The default branch is now `main`, a rewrite without
+        -- nvim-treesitter.configs; lazy-lock.json is gitignored, so a fresh
+        -- machine would clone it. Stay on the legacy branch this config uses.
+        branch = "master",
+
         build = ":TSUpdate",
 
         config = function()
