@@ -10,7 +10,7 @@ On start:
 
 1. Run `date`. Run `refocus ls --all` (goals and their items) and read the two most recent logs in `assistant/slack/`, if they exist.
 2. Refresh the Notion mirror: `notion-export notion`.
-3. Schedule the Slack sweep with `CronCreate`: hourly on weekdays from 9 to 6 local time, each run doing the sweep `CLAUDE.md` describes.
+3. Schedule with `CronCreate`: the Slack sweep (with the lunch check) hourly on weekdays from 9 to 6 local time, and the weekly workflow review on Friday afternoons, each doing what `CLAUDE.md` describes.
 4. Run one sweep now, covering the time since the latest log entry, or the last 24 hours if there is none.
 5. Report in a few short lines: how many refocus items are open and the oldest one, anything new from the sweep, and any source you could not reach (for example Slack or Google Calendar not connected).
 
