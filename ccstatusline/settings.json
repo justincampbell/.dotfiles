@@ -85,6 +85,13 @@
         "type": "custom-command",
         "commandPath": "gh statusline",
         "preserveColors": true
+      },
+      {
+        "id": "git-ahead-behind-1",
+        "type": "git-ahead-behind",
+        "metadata": {
+          "hide": "no-git,no-upstream,zero"
+        }
       }
     ],
     []
