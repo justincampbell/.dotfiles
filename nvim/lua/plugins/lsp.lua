@@ -7,6 +7,11 @@ return {
         config = function()
             vim.lsp.enable('gopls')
 
+            -- Shell scripts; lints with shellcheck when it's on PATH.
+            vim.lsp.enable('bashls')
+
+            vim.lsp.enable('yamlls')
+
             vim.lsp.config('lua_ls', {
                 settings = {
                     Lua = {
@@ -27,7 +32,21 @@ return {
             })
             vim.lsp.enable('ruby_lsp')
 
+            -- Python: ty for types (hover, go-to-definition, completion), ruff for
+            -- lint and format. Both are Astral tools the work repos already use.
+            -- ruff's hover only explains noqa codes, so leave hover to ty.
+            vim.lsp.config('ruff', {
+                on_attach = function(client)
+                    client.server_capabilities.hoverProvider = false
+                end,
+            })
+            vim.lsp.enable('ruff')
+            vim.lsp.enable('ty')
+
             vim.lsp.enable('vtsls')
+
+            -- Only attaches in projects with a Biome config; prefers the project's biome.
+            vim.lsp.enable('biome')
 
             -- Only attaches in projects with an ESLint config; uses the project's eslint.
             vim.lsp.enable('eslint')
@@ -177,10 +196,15 @@ return {
                 'WhoIsSethDaniel/mason-tool-installer.nvim',
                 opts = {
                     ensure_installed = {
+                        "bashls",
+                        "biome",
                         "eslint",
                         "gopls",
                         "lua_ls",
+                        "ruff",
+                        "ty",
                         "vtsls",
+                        "yamlls",
                     },
                 },
             },
