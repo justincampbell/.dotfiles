@@ -129,8 +129,49 @@ return {
                     -- Run through mise so the project's Node is used. Files in
                     -- .prettierignore come back unchanged.
                     pipe_buffer(bufnr, { 'mise', 'exec', '--', prettier, '--stdin-filepath', name }, 0)
+                elseif #vim.lsp.get_clients({ bufnr = bufnr, name = 'biome' }) > 0 then
+                    -- biome only attaches in projects with a Biome config
+                    vim.lsp.buf.format({ bufnr = bufnr, name = 'biome', timeout_ms = 5000 })
                 elseif not on_save then
                     vim.lsp.buf.format({ bufnr = bufnr, timeout_ms = 5000 })
+                end
+            end
+
+            -- Go: organize imports, then gofmt, both through gopls.
+            local function format_go(bufnr)
+                local client = vim.lsp.get_clients({ bufnr = bufnr, name = 'gopls' })[1]
+                if not client then
+                    return
+                end
+                local params = vim.lsp.util.make_range_params(0, client.offset_encoding)
+                params.context = { only = { 'source.organizeImports' }, diagnostics = {} }
+                local res = client:request_sync('textDocument/codeAction', params, 3000, bufnr)
+                for _, action in ipairs((res and res.result) or {}) do
+                    if action.edit then
+                        vim.lsp.util.apply_workspace_edit(action.edit, client.offset_encoding)
+                    end
+                end
+                vim.lsp.buf.format({ bufnr = bufnr, name = 'gopls', timeout_ms = 3000 })
+            end
+
+            -- Python: ruff (through its language server), but only in projects
+            -- that use ruff: a ruff.toml, or ruff mentioned in pyproject.toml.
+            local function uses_ruff(path)
+                if vim.fs.root(path, { 'ruff.toml', '.ruff.toml' }) then
+                    return true
+                end
+                local root = vim.fs.root(path, 'pyproject.toml')
+                if not root then
+                    return false
+                end
+                local text = table.concat(vim.fn.readfile(root .. '/pyproject.toml'), '\n')
+                return text:find('ruff', 1, true) ~= nil
+            end
+
+            local function format_python(bufnr, on_save)
+                local has_ruff = #vim.lsp.get_clients({ bufnr = bufnr, name = 'ruff' }) > 0
+                if has_ruff and (not on_save or uses_ruff(vim.api.nvim_buf_get_name(bufnr))) then
+                    vim.lsp.buf.format({ bufnr = bufnr, name = 'ruff', timeout_ms = 3000 })
                 end
             end
 
@@ -138,10 +179,12 @@ return {
             local fmt_group = vim.api.nvim_create_augroup('FormatOnSave', { clear = true })
 
             local formatters = {
+                go = format_go,
                 javascript = format_js,
                 javascriptreact = format_js,
                 json = format_js,
                 jsonc = format_js,
+                python = format_python,
                 ruby = format_ruby,
                 typescript = format_js,
                 typescriptreact = format_js,
