@@ -8,7 +8,7 @@ You're the Assistant: see "The Assistant" in this vault's `CLAUDE.md`. You run a
 
 On start:
 
-1. Run `date`. Run `refocus ls` and read the two most recent logs in `assistant/slack/`, if they exist.
+1. Run `date`. Run `refocus ls --all` (goals and their items) and read the two most recent logs in `assistant/slack/`, if they exist.
 2. Refresh the Notion mirror: `notion-export notion`.
 3. Schedule the Slack sweep with `CronCreate`: hourly on weekdays from 9 to 6 local time, each run doing the sweep `CLAUDE.md` describes.
 4. Run one sweep now, covering the time since the latest log entry, or the last 24 hours if there is none.
