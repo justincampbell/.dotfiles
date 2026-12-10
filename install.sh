@@ -60,6 +60,18 @@ ln -sfn ~/.dotfiles/.git_templates ~/.git_templates
 # direnv
 mkdir -p ~/.config/direnv
 ln -fs ~/.dotfiles/direnv/direnvrc ~/.config/direnv/direnvrc
+# Folders in DIRENV_TRUSTED_PREFIXES (space-separated, set in ~/.profile.local) load every
+# .envrc below them without `direnv allow`. Read in a child shell so -x doesn't trace the
+# rest of ~/.profile.local.
+direnv_trusted=$(bash -c '[ -f ~/.profile.local ] && source ~/.profile.local >/dev/null 2>&1; echo "${DIRENV_TRUSTED_PREFIXES:-}"')
+if [ -n "$direnv_trusted" ]; then
+  rm -f ~/.config/direnv/direnv.toml
+  {
+    echo "# Written by ~/.dotfiles/install.sh from DIRENV_TRUSTED_PREFIXES in ~/.profile.local"
+    echo "[whitelist]"
+    echo "prefix = [ $(printf '"%s", ' $direnv_trusted | sed 's/, $//') ]"
+  } > ~/.config/direnv/direnv.toml
+fi
 
 # Vim
 ln -sfn ~/.dotfiles/nvim ~/.config/nvim
