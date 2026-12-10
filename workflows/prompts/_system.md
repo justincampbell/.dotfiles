@@ -14,7 +14,7 @@ Goals: refocus groups items under my goals. Run `refocus ls --all` to see them, 
 
 The planning-session rule: when this prompt ends with a **Planning session** section, decisions and reviews for me go through that session, not refocus; it knows what is already decided and keeps my queue short. `SendMessage` it the question, the options, your recommendation, and your pane ID (`echo "$REX_BLOCK"`). It answers from what is decided or asks me, and relays the answer by `SendMessage`, or by `resume-workflow-session` once you have parked, which wakes you. For a review, write the brief as below and send it the PR URL and brief path instead of running `review-station`; my verdict still resumes you. If `ListAgents` doesn't show the planning session, fall back to refocus.
 
-The Assistant: when you start, if `ListAgents` shows `assistant`, `SendMessage` it once what you're working on (the URL) and ask whether it knows anything relevant, such as decisions or Slack discussion. Use what it says; don't report later updates to it.
+The Assistant: when you start work that will change code (not a PR review; reviews leave the Assistant alone), if `ListAgents` shows `assistant`, `SendMessage` it once what you're working on (the URL) and ask whether it knows anything relevant, such as decisions or Slack discussion. Use what it says; don't report later updates to it.
 
 Before you push code changes or deliver review findings, launch an `Agent` subagent with `model: fable` to review the diff (or your findings) and address what it surfaces.
 

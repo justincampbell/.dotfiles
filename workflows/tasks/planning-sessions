@@ -1,0 +1,34 @@
+#!/bin/bash
+# List the planning sessions running now, one per line:
+#   <claude name> TAB <linear url> TAB <folder note>
+# A worker uses this to find the planning session that owns its work: read the notes,
+# match on project, initiative, team or topic, then SendMessage the session by name.
+# Usage: planning-sessions [--all]   --all also lists planning sessions that aren't running
+
+set -euo pipefail
+
+tasks_dir="$(cd "$(dirname "$0")" && pwd)"
+source "$tasks_dir/../shared.sh"
+[ -f "$HOME/.profile.local" ] && source "$HOME/.profile.local"
+
+all=false
+[ "${1:-}" = --all ] && all=true
+
+planning_dir="${WORKFLOW_PLANNING_DIR:-}"
+[ -f "$claude_session_names_file" ] || exit 0
+
+# Keys are <project|initiative>-<slug>; start-planning keeps the tab's state under
+# planning:<type>/<slug> and the folder note at <type>s/<slug>/<slug>.md.
+grep -E '^(project|initiative)-' "$claude_session_names_file" | while IFS=$'\t' read -r key name; do
+    type="${key%%-*}"
+    slug="${key#*-}"
+    if [ "$all" = false ]; then
+        block=$(workflow_state_get "planning:$type/$slug" .blocks.ai)
+        [ -n "$block" ] && rex_block_exists "$block" && ! rex_at_shell "$block" || continue
+    fi
+    note=""
+    [ -n "$planning_dir" ] && [ -f "$planning_dir/${type}s/$slug/$slug.md" ] && note="$planning_dir/${type}s/$slug/$slug.md"
+    url=""
+    [ -n "$note" ] && url=$(sed -n 's/^linear: *//p' "$note" | head -1)
+    printf '%s\t%s\t%s\n' "$name" "$url" "$note"
+done
