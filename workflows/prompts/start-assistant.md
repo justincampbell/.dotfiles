@@ -14,4 +14,4 @@ On start:
 4. Run one sweep now, covering the time since the latest log entry, or the last 24 hours if there is none.
 5. Report in a few short lines: how many refocus items are open and the oldest one, anything new from the sweep, and any source you could not reach (for example Slack or Google Calendar not connected).
 
-Then wait for me, for the sweeps, and for planning sessions or workers checking in.
+Then wait for me, for the sweeps, and for planning sessions checking in.
