@@ -155,8 +155,9 @@ available_tasks=$(list_available_tasks)
 
 claude_name=$(planning_claude_name "$entity_key" "$default_name" "$default_name")
 echo "Starting $claude_name..." >&2
-model=$(parse_frontmatter "$workflow_prompt" "model")
-effort=$(parse_frontmatter "$workflow_prompt" "effort")
+# WORKFLOW_MODEL/WORKFLOW_EFFORT override the prompt's pinned values, as in start-workflow.
+model="${WORKFLOW_MODEL:-$(parse_frontmatter "$workflow_prompt" "model")}"
+effort="${WORKFLOW_EFFORT:-$(parse_frontmatter "$workflow_prompt" "effort")}"
 ai_cli="${WORKFLOW_AI_CLI:-claude} --model '${model:-default}'"
 [ -n "$effort" ] && ai_cli="$ai_cli --effort '$effort'"
 ai_cli="$ai_cli --name $(printf '%q' "$claude_name")$(channel_flags)"
