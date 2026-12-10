@@ -154,6 +154,13 @@ linear_entity_from_url() {
     echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
 }
 
+# Print the canonical URL (name slug plus short ID) of a Linear project or initiative by UUID.
+# Usage: linear_entity_url_by_id <project|initiative> <uuid>
+linear_entity_url_by_id() {
+    local query="query(\$id: String!) { r: $1(id: \$id) { url } }"
+    linear_api "$query" "$(jq -nc --arg id "$2" '{id: $id}')" | jq -er '.r.url // empty'
+}
+
 # Print a Linear project or initiative as JSON {name, url, state, done}.
 # Usage: linear_entity <project|initiative> <slug>
 linear_entity() {

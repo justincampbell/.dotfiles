@@ -111,12 +111,20 @@ if [ "$url" = assistant ]; then
     exit 0
 fi
 
-# The URL's last segment is the entity's name slug plus its short ID, so the folder and the
-# default Claude name need no Linear call
+# A canonical URL's last segment is the entity's name slug plus its short ID, so the folder and
+# the default Claude name need no Linear call. Linear also accepts the UUID form; swap that for
+# the canonical URL first, so one entity always gets one folder, tab and name.
 read -r entity_type entity_id <<< "$(linear_entity_from_url "$url" || true)"
 if [ -z "${entity_id:-}" ]; then
     echo "Error: URL must be a Linear project or initiative URL" >&2
     exit 1
+fi
+if [[ "$entity_id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+    if ! url=$(linear_entity_url_by_id "$entity_type" "$entity_id"); then
+        echo "Error: could not look up the canonical URL of $entity_type $entity_id in Linear" >&2
+        exit 1
+    fi
+    read -r entity_type entity_id <<< "$(linear_entity_from_url "$url" || true)"
 fi
 
 key="planning:$entity_type/$entity_id"
