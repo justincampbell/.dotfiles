@@ -8,6 +8,7 @@ tasks_dir="$(cd "$(dirname "$0")" && pwd)"
 
 # Source shared utilities
 source "$tasks_dir/../shared.sh"
+[ -f "$HOME/.profile.local" ] && source "$HOME/.profile.local"
 
 # Get GitHub issue URL from argument
 issue_url="$1"
@@ -42,7 +43,7 @@ if [ -z "$issue_title" ]; then
 fi
 
 # Create branch name from issue number and title
-branch_name=$(slugify_branch_name "$issue_number-$issue_title")
+branch_name=$(branch_name_for_repo "$base_repo" "$(slugify_branch_name "$issue_number-$issue_title")")
 
 echo "Issue branch: $branch_name" >&2
 

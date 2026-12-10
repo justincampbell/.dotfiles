@@ -5,6 +5,7 @@ set -euo pipefail
 
 DOTFILES_DIR="${HOME}/.dotfiles"
 source "$DOTFILES_DIR/workflows/shared.sh"
+[ -f "$HOME/.profile.local" ] && source "$HOME/.profile.local"
 
 description="$*"
 
@@ -35,6 +36,7 @@ if [ -z "$base_repo" ]; then
 fi
 # Use --git-common-dir to get the main repo name (not the worktree)
 repo_name=$(basename "$(cd "$(git rev-parse --git-common-dir)/.." && pwd)")
+branch_name=$(branch_name_for_repo "$base_repo" "$branch_name")
 
 echo "Creating worktree..."
 echo "  Branch: $branch_name"

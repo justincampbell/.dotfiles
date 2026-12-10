@@ -4,7 +4,9 @@
 #
 # A Linear issue doesn't name its repo, so the launcher passes it: a planning session knows
 # it, and handle-workflow-url asks with a picker. The repo is remembered for the issue's team
-# (see linear-issue-repos). The branch is Linear's own branchName, minus its "user/" prefix.
+# (see linear-issue-repos). The branch is Linear's own branchName, with its "user/" prefix
+# swapped for the repo's own (branch_name_for_repo): the GitHub login in WORKFLOW_BRANCH_PREFIX_ORGS
+# orgs, none elsewhere.
 
 set -euo pipefail
 
@@ -22,11 +24,11 @@ if [ -z "${WORKFLOW_REPO:-}" ]; then
 fi
 
 issue=$(linear_issue "$identifier") || { echo "Error: Could not load $identifier from Linear" >&2; exit 1; }
-branch_name=$(jq -r .branch <<< "$issue")
 team=$(jq -r .team <<< "$issue")
 
 repo_path=$(resolve_repo "$WORKFLOW_REPO" | tail -1)
 [ -d "$repo_path" ] || { echo "Error: Could not find repo $WORKFLOW_REPO" >&2; exit 1; }
+branch_name=$(branch_name_for_repo "$repo_path" "$(jq -r .branch <<< "$issue")")
 
 echo "$identifier: $(jq -r .title <<< "$issue")" >&2
 echo "Branch $branch_name in $repo_path" >&2

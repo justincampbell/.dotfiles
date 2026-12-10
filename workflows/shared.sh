@@ -25,6 +25,31 @@ slugify_branch_name() {
         | sed 's/-$//'
 }
 
+# Name a new branch for a slug in a repo (a clone or any of its worktrees): the slug,
+# prefixed with "<GitHub login>/" when the repo's org is in WORKFLOW_BRANCH_PREFIX_ORGS
+# (space-separated, set in ~/.profile.local), for orgs whose convention is
+# github-username/title since everyone shares one origin. When the
+# other form already exists here or on origin, that branch is kept, so work started under
+# the old names keeps its branch and worktree.
+# Usage: branch_name_for_repo <repo path> <slug>
+branch_name_for_repo() {
+    local repo="$1" slug="$2" main org login prefixed
+    main=$(dirname "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)")
+    org=$(basename "$(dirname "$main")" | tr '[:upper:]' '[:lower:]')
+    if ! [[ " ${WORKFLOW_BRANCH_PREFIX_ORGS:-} " == *" $org "* ]]; then echo "$slug"; return; fi
+    login=$(git config github.user || gh api user --jq .login 2>/dev/null || true)
+    [ -n "$login" ] || { echo "$slug"; return; }
+    prefixed="$login/$slug"
+    local name
+    for name in "$prefixed" "$slug"; do
+        if git -C "$main" show-ref --verify --quiet "refs/heads/$name" \
+            || git -C "$main" show-ref --verify --quiet "refs/remotes/origin/$name"; then
+            echo "$name"; return
+        fi
+    done
+    echo "$prefixed"
+}
+
 # List available tasks with descriptions from first comment line
 list_available_tasks() {
     local tasks_dir="$(dirname "${BASH_SOURCE[0]}")/tasks"
@@ -154,8 +179,8 @@ linear_issue_from_url() {
 }
 
 # Print a Linear issue as JSON {identifier, title, url, team, branch, repos}: team is the
-# lowercase team key, branch is Linear's branchName without its "user/" prefix (no slashes in
-# branch names), and repos are the lowercase org/repo of its linked GitHub PRs, newest first.
+# lowercase team key, branch is Linear's branchName without its "user/" prefix (branch_name_for_repo
+# adds the repo's own), and repos are the lowercase org/repo of its linked GitHub PRs, newest first.
 # Usage: linear_issue <identifier>
 linear_issue() {
     local query='query($id: String!) { issue(id: $id) { identifier title url branchName team { key }
