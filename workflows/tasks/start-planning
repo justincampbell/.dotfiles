@@ -87,14 +87,28 @@ channel_flags() {
     printf ' --dangerously-load-development-channels %s' "$WORKFLOW_CLAUDE_CHANNELS"
 }
 
-# The Assistant's start-up prompt, beside its tab state; prints the file's path.
+# The Assistant's start-up prompt, beside its tab state, with any front matter dropped; prints
+# the file's path.
 # Usage: write_prompt <state-key> <prompt-file>
 write_prompt() {
     local path
     path="$(dirname "$(workflow_state_file "$1")")/prompt.md"
     mkdir -p "$(dirname "$path")"
-    awk '/^---$/{if(++c==2) f=1; next} f' "$2" > "$path"
+    awk 'NR==1 && !/^---$/ {f=1} /^---$/ && !f {if(++c==2) f=1; next} f' "$2" > "$path"
     echo "$path"
+}
+
+# The vault's own start-up prompt, .workflow-assistant.md, when it has one. The bundled prompt is
+# the work vault's (Slack, Notion, weekly page), so another vault without its own gets none.
+assistant_prompt() {
+    if [ -f "$planning_dir/.workflow-assistant.md" ]; then
+        echo "$planning_dir/.workflow-assistant.md"
+    elif grep -Eq '^#+ The Assistant' "$planning_dir/CLAUDE.md" 2> /dev/null; then
+        echo "$SCRIPT_DIR/../prompts/start-assistant.md"
+    else
+        echo "Error: $planning_dir has no .workflow-assistant.md and its CLAUDE.md no \"The Assistant\" section" >&2
+        return 1
+    fi
 }
 
 if [ "$url" = assistant ]; then
@@ -104,8 +118,9 @@ if [ "$url" = assistant ]; then
         echo "Assistant tab already exists" >&2
         exit 0
     fi
+    prompt_file=$(assistant_prompt)
     claude_name=$(planning_claude_name assistant assistant assistant)
-    prompt_path=$(write_prompt "$key" "$SCRIPT_DIR/../prompts/start-assistant.md")
+    prompt_path=$(write_prompt "$key" "$prompt_file")
     ai_cli="${WORKFLOW_AI_CLI:-claude} --name $(printf '%q' "$claude_name")$(channel_flags)"
     open_planning_tab "$key" assistant "$claude_name" "$ai_cli" "$ai_cli -- \"\$(cat $(printf '%q' "$prompt_path"))\"" > /dev/null
     exit 0

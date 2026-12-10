@@ -34,6 +34,7 @@
 - `WORKFLOW_BRIEF=<file>` appends a launcher's brief (what to build, what is decided, where results go) to any workflow prompt
 - `WORKFLOW_REPO=<org/repo> start-workflow start-linear-issue <issue URL>` starts a worker on a Linear issue's own branch (`branchName`, its `user/` prefix swapped for the repo's own: `<GitHub login>/` in the orgs listed in `WORKFLOW_BRANCH_PREFIX_ORGS` in `~/.profile.local`, and none elsewhere); without `WORKFLOW_REPO`, `handle-workflow-url` and the Rex menu ask with a picker of clones under `~/Code/<org>/` (linked PRs' repos first, then the team's last pick, remembered in `~/.local/state/workflows/linear-team-repos`)
 - A workflow launched from a planning window (or with `WORKFLOW_PLANNER=<claude name>`) gets a "Planning session" section, and `_system.md` routes its decisions and reviews to that session by `SendMessage` instead of refocus
+- `start-planning assistant` starts the Assistant with the vault's own `.workflow-assistant.md` (in `WORKFLOW_PLANNING_DIR`); the bundled `workflows/prompts/start-assistant.md` is the work vault's (Slack, Notion) and is used only when the vault's `CLAUDE.md` has a "The Assistant" section, else it refuses
 - Scripts that run for hours or days (`wait-for-wake`) wrap their body in `{ ... }`: bash reads a running script from disk, so an edit would corrupt copies already running
 
 ## Notes
