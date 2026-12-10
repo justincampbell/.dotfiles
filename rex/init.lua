@@ -414,6 +414,88 @@ rex.action{
   end,
 }
 
+-- The git menu from tmux-git-menu: every action runs in the focused pane's folder, in a popup
+-- that closes when the command succeeds and stays open on its error.
+
+local function git(dir, args)
+  local argv = { "git", "-C", dir }
+  for _, a in ipairs(args) do argv[#argv + 1] = a end
+  local r = rex.exec(argv, { timeout = 10 })
+  if r and r.ok then return trim(r.stdout) end
+end
+
+local function git_default_branch(dir)
+  local ref = git(dir, { "symbolic-ref", "refs/remotes/origin/HEAD" })
+  return ref and ref:gsub("^refs/remotes/origin/", "") or "main"
+end
+
+-- "main ↑2 ↓1 · +10 -3 ?2": the branch, commits ahead/behind its upstream, changed lines
+-- (staged and unstaged), and untracked files.
+local function git_header(dir)
+  local branch = git(dir, { "branch", "--show-current" })
+  if branch == nil or branch == "" then branch = "detached at " .. (git(dir, { "rev-parse", "--short", "HEAD" }) or "?") end
+  local parts = { branch }
+  local behind, ahead = (git(dir, { "rev-list", "--left-right", "--count", "@{u}...HEAD" }) or ""):match("(%d+)%s+(%d+)")
+  if ahead and ahead ~= "0" then parts[#parts + 1] = "↑" .. ahead end
+  if behind and behind ~= "0" then parts[#parts + 1] = "↓" .. behind end
+  local changes = {}
+  local stat = git(dir, { "diff", "--shortstat", "HEAD" }) or ""
+  local added, removed = stat:match("(%d+) insertion"), stat:match("(%d+) deletion")
+  if added then changes[#changes + 1] = "+" .. added end
+  if removed then changes[#changes + 1] = "-" .. removed end
+  local _, untracked = (git(dir, { "ls-files", "--others", "--exclude-standard" }) or ""):gsub("[^\n]+", "")
+  if untracked > 0 then changes[#changes + 1] = "?" .. untracked end
+  local header = table.concat(parts, " ")
+  if #changes > 0 then header = header .. " · " .. table.concat(changes, " ") end
+  return header
+end
+
+local function git_entries(default)
+  local origin = shell_quote("origin/" .. default)
+  return {
+    { id = "r", title = "Rebase onto origin/" .. default, icon = "branch",
+      command = "git fetch origin && git rebase " .. origin },
+    { id = "m", title = "Check out " .. default .. " and pull", icon = "branch",
+      command = "git checkout " .. shell_quote(default) .. " && git pull" },
+    { id = "b", title = "Switch branch…", icon = "branch",
+      command = "branch=$(git branch --sort=-committerdate --format='%(refname:short)'"
+        .. " | fzf --header='Switch branch' --height=100%) || exit; git checkout \"$branch\"" },
+    { id = "p", title = "Pull", icon = "globe", command = "git pull" },
+    { id = "a", title = "Add (patch)…", icon = "plus", command = "git add -p" },
+    { id = "u", title = "Reset (unstage)", icon = "document", command = "git reset" },
+    { id = "c", title = "Commit…", icon = "document", command = "git commit -m", message = true },
+    { id = "P", title = "Push", icon = "globe", command = "git push" },
+  }
+end
+
+rex.action{
+  name = "git_menu",
+  title = "Git…",
+  category = "Workflow",
+  keywords = "rebase pull push commit branch checkout stage unstage add reset",
+  run = function(ctx)
+    local dir = focused_cwd(ctx)
+    if git(dir, { "rev-parse", "--is-inside-work-tree" }) ~= "true" then
+      error("Not a git repository: " .. dir, 0)
+    end
+    local entries = git_entries(git_default_branch(dir))
+    local items, by_key = {}, {}
+    for _, e in ipairs(entries) do
+      items[#items + 1] = { id = e.id, title = e.title, icon = e.icon, detail = e.id }
+      by_key[e.id] = e
+    end
+    local e = by_key[rex.ui.pick{ title = git_header(dir), placeholder = "Git action", items = items } or ""]
+    if e == nil then return end
+    local command = e.command
+    if e.message then
+      local message = ask({ title = "Commit message" })
+      if message == nil then return end
+      command = command .. " " .. shell_quote(message)
+    end
+    helper(ctx, { "popup", "git: " .. e.title:gsub("…$", ""), dir, command .. " && exit" })
+  end,
+}
+
 local function command_action(name, title, argv)
   rex.action{
     name = name,
@@ -458,6 +540,7 @@ rex.bind("ctrl+b>shift+c", "ai_tab")
 rex.bind("ctrl+b>shift+r", "revise_tab")
 rex.bind("ctrl+b>shift+v", "vim_tab")
 rex.bind("ctrl+b>shift+1", "shell_popup")
+rex.bind("ctrl+b>g", "git_menu")
 rex.bind("ctrl+b>p", "pomodoro_start")
 rex.bind("ctrl+b>shift+p", "pomodoro_finish")
 rex.bind("ctrl+b>a", "caffeine_on")
