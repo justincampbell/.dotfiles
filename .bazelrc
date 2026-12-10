@@ -1,0 +1,10 @@
+# Keep Bazel builds from taking over the machine, since each worktree runs its own Bazel server
+
+# Run the server and the build steps it starts at a lower macOS priority, so apps stay responsive
+startup --macos_qos_class=utility
+
+# Stop a worktree's idle server after 30 minutes instead of 3 hours, to free its memory
+startup --max_idle_secs=1800
+
+# Run local build steps on at most half the cores
+common --local_resources=cpu=HOST_CPUS*.5
