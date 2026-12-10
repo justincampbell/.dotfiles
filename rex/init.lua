@@ -400,18 +400,24 @@ tab_with("revise_tab", "New Tab with revise --dev", function() return "revise --
 tab_with("vim_tab", "New Tab with nvim File Picker",
   function() return [[nvim . -c "lua vim.schedule(function() require('fzf-lua').files() end)"]] end)
 
+-- A floating shell in dir, optionally running a command. Created here rather than by
+-- `menu popup`, because the app only moves keyboard focus to a popup an action creates itself.
+local function popup(title, dir, command)
+  local options = { cwd = dir }
+  if command then options.initial_input = command .. "\r" end
+  local _, err = rex.session.new_layer{
+    bounds = { 0.1, 0.1, 0.8, 0.8 },
+    focus = true,
+    layout = rex.layout.block{ flavor = terminal .. ".shell", label = title, options = options },
+  }
+  if err ~= nil then error(err, 0) end
+end
+
 rex.action{
   name = "shell_popup",
   title = "Shell Popup",
   category = "Workflow",
-  run = function(ctx)
-    local _, err = rex.session.new_layer{
-      bounds = { 0.1, 0.1, 0.8, 0.8 },
-      focus = true,
-      layout = rex.layout.block{ flavor = terminal .. ".shell", options = { cwd = focused_cwd(ctx) } },
-    }
-    if err ~= nil then error(err, 0) end
-  end,
+  run = function(ctx) popup(nil, focused_cwd(ctx)) end,
 }
 
 -- The git menu from tmux-git-menu: every action runs in the focused pane's folder, in a popup
@@ -492,7 +498,7 @@ rex.action{
       if message == nil then return end
       command = command .. " " .. shell_quote(message)
     end
-    helper(ctx, { "popup", "git: " .. e.title:gsub("…$", ""), dir, command .. " && exit" })
+    popup("git: " .. e.title:gsub("…$", ""), dir, command .. " && exit")
   end,
 }
 
