@@ -1,5 +1,6 @@
 #!/bin/bash
-# Opens a repo as a tab in the Rex session its .workflow.yml names (session: key), or "all"
+# Opens a repo as a tab in the Rex session its .workflow.yml names (session: key), or else the
+# session named after the repo, which a worktree shares with its base clone
 
 set -euo pipefail
 
@@ -34,7 +35,7 @@ repo_name=$(basename "$selected")
 
 session=""
 [ -f "$full_path/.workflow.yml" ] && session=$(yq eval '.session // ""' "$full_path/.workflow.yml" 2>/dev/null)
-session="${session:-all}"
+session="${session:-$(project_session_label "$full_path")}"
 
 echo "Opening repo: $repo_name"
 echo "  Path: $full_path"

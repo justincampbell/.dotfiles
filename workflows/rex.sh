@@ -60,11 +60,16 @@ rex_take_starting_shell() {
 }
 
 # The Rex session a directory's work belongs to: the repo's main checkout name, so every
-# worktree of myapp lands in "myapp"; a plain directory uses its own name.
+# worktree of myapp lands in "myapp"; a plain directory uses its own name. A leading dot is
+# dropped, so ~/.dotfiles lands in "dotfiles".
 project_session_label() {
-    local dir="$1" common
-    common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || { basename "$dir"; return; }
-    basename "$(dirname "$common")"
+    local dir="$1" common name
+    if common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+        name=$(basename "$(dirname "$common")")
+    else
+        name=$(basename "$dir")
+    fi
+    echo "${name#.}"
 }
 
 # Open a tab in a session and print its first block ID. The block runs a login shell;
