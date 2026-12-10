@@ -3,8 +3,11 @@
 
 set -euo pipefail
 
+# Resolved before any cd, since $0 may be relative
+tasks_dir="$(cd "$(dirname "$0")" && pwd)"
+
 # Source shared utilities
-source "$(dirname "$0")/../shared.sh"
+source "$tasks_dir/../shared.sh"
 
 # Get worktree directory - default to current directory if not provided
 worktree_dir="${1:-$PWD}"
@@ -99,7 +102,7 @@ done
 # STEP 2: Run the repo's worktree teardown (drops per-worktree databases etc.)
 # before the directory and its mise.local.toml are gone
 if [ -f "$worktree_dir/.workflow.yml" ]; then
-  export PATH="$(cd "$(dirname "$0")" && pwd):$HOME/.dotfiles/bin:/opt/homebrew/bin:$PATH"
+  export PATH="$tasks_dir:$HOME/.dotfiles/bin:/opt/homebrew/bin:$PATH"
   teardown_count=$(yq eval '.worktree.teardown | length' "$worktree_dir/.workflow.yml" 2>/dev/null || echo 0)
   if [ "$teardown_count" != "0" ] && [ "$teardown_count" != "null" ]; then
     for ((ti=0; ti<teardown_count; ti++)); do

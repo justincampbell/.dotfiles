@@ -3,8 +3,11 @@
 
 set -euo pipefail
 
+# Resolved before any cd, since $0 may be relative
+tasks_dir="$(cd "$(dirname "$0")" && pwd)"
+
 # Source shared utilities
-source "$(dirname "$0")/../shared.sh"
+source "$tasks_dir/../shared.sh"
 
 # Get GitHub PR URL from argument
 pr_url="$1"
@@ -46,7 +49,7 @@ echo "Fetching PR branch..." >&2
 with_timeout 300 git fetch origin "pull/$pr_number/head:$branch_name" 2>/dev/null || true
 
 # Use ensure-git-worktree to create the worktree
-worktree_path=$("$(dirname "$0")/ensure-git-worktree" "$branch_name")
+worktree_path=$("$tasks_dir/ensure-git-worktree" "$branch_name")
 
 # Output the worktree directory (for task chaining)
 echo "$worktree_path"
