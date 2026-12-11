@@ -143,6 +143,40 @@ rex_rename_tab() {
     window=$(rex_block_window "$1") && [ -n "$window" ] && rex window rename -s "$1" "$window" "$2" > /dev/null
 }
 
+# Print the label of the tab holding a block. An unlabeled tab reports "Window <hex>".
+rex_tab_label() {
+    local window
+    window=$(rex_block_window "$1") && [ -n "$window" ] || return 1
+    rex session inspect "$1" --json 2>/dev/null \
+        | jq -r --arg w "$window" '.windows[] | select(.window_id == $w) | .label // empty'
+}
+
+# Parked tabs are labeled with WORKFLOW_PARKED_PREFIX (default "💤 ") and the session's name,
+# since Rex shows a tab running a shell script as "bash <folder>" and ignores the title the
+# script sets. An empty prefix labels the tab with the name alone.
+rex_parked_label() {
+    echo "${WORKFLOW_PARKED_PREFIX-💤 }$1"
+}
+
+# Label an unlabeled tab as parked. A tab someone named is left alone.
+# Usage: rex_mark_parked <block> <name>
+rex_mark_parked() {
+    local label want
+    label=$(rex_tab_label "$1") || return 0
+    want=$(rex_parked_label "$2")
+    case "$label" in "Window "*) rex_rename_tab "$1" "$want" ;; esac
+}
+
+# Clear the parked label, so the tab shows the running program's title again. A label that
+# isn't the parked one, such as a name someone gave the tab, stays.
+# Usage: rex_unmark_parked <block> <name>
+rex_unmark_parked() {
+    local label
+    label=$(rex_tab_label "$1") || return 0
+    [ "$label" = "$(rex_parked_label "$2")" ] && rex_rename_tab "$1" ""
+    return 0
+}
+
 # State replacing tmux @options: one JSON file per key. A key is a directory (stored by its
 # real path, for a worktree's tab) or any other string (e.g. planning:epic/123 for a planning
 # tab, which shares the vault's directory with the others). Fields in use: key, dir,
