@@ -15,7 +15,7 @@ We are on the issue's branch in a git worktree, do not switch branches unless th
 Do not change the issue in Linear (state, assignee, comments, description) without my explicit yes.
 Use the `/open-pull-request` skill to open a PR.
 Use the `/watch-pr` skill to monitor the PR for CI results and review feedback.
-If CI fails, use the `/ci-failures` skill to get details and fix them.
+If CI fails, find the failing checks with `gh pr checks`, then read each failed run's log with `gh run view <run id> --log-failed`, and fix them.
 After pushing fixes, immediately re-run `/watch-pr` to wait for the next state change — do this automatically, without asking. Keep looping while there is something you can advance. A PR sitting in the merge queue still counts as yours: a sibling ahead of it that touches the same files can knock it back into conflict, so keep watching until it merges or leaves the queue. Once the PR is approved and CI is green, enable auto-merge yourself with a bare `gh pr merge <number> --auto --squash` (no `cd` or chaining; compound commands fall through to the permission classifier). Once it is merged, or ready and waiting on a human review, stop watching: report the head SHA and what it waits on, then run `end-workflow-session "<PR number, head SHA, what it waits on>"` as your last action.
 
 # UI-facing work

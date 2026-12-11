@@ -12,7 +12,7 @@ You're going to fix issues on a PR: {{arg1}}
 We are on that branch in a git worktree, do not switch branches.
 Before you start, find your planning session as "Finding your planning session" above describes.
 
-Check CI status for the PR and fix any failures. Look for available skills (like `/ci-failures`) that can help fetch CI details.
+Check CI status for the PR and fix any failures: find the failing checks with `gh pr checks`, then read each failed run's log with `gh run view <run id> --log-failed`.
 Check for review comments on the PR and address them.
 If the PR has merge conflicts with the base branch, rebase on the base branch (`origin/<baseRefName>`, main or master) and resolve the conflicts automatically — don't prompt.
 Push fixes to the branch when done.

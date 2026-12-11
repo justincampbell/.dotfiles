@@ -22,48 +22,26 @@ Gather:
 - Affected service/endpoint
 - Frequency and impact (how many occurrences)
 
-## Step 2: Create a Shortcut bug
+## Step 2: File a Linear bug
 
-Use the `/justincampbell:shortcut` skill to create a bug in the appropriate backlog epic.
+Create a bug issue in Linear with the Linear connector (`save_issue`), in the team that owns the affected service; when that isn't clear, file a refocus `decide` ask with the likely teams and your recommendation. Check `list_issues` for an existing issue about this error first, and use it if there is one.
 
-The story should include:
+The issue should include:
 - A clear title describing the error
 - The Datadog error URL in the description
 - Stack trace summary
 - Frequency/impact data
 - Your initial analysis of the root cause
 
-## Step 3: Create the branch and worktree
+## Step 3: Hand off to a Linear issue worker
 
-After creating the Shortcut story, use the story's branch name to set up a worktree:
+Write your investigation to `/tmp/datadog-brief-<issue identifier>.md`: the Datadog error URL, the stack trace summary, the root cause analysis, the fix you'd make, and a last line asking for a Datadog notebook that tracks the error rate before and after the fix deploys. Then start the worker on the issue's own branch from this clone:
 
 ```
-ensure-git-worktree sc-<story-id>-<slug>
+WORKFLOW_REPO=<org/repo> WORKFLOW_BRIEF=/tmp/datadog-brief-<issue identifier>.md start-workflow start-linear-issue <issue URL>
 ```
 
-The branch name must start with `sc-<story-id>-` followed by a slug of the story title.
-
-Change into the worktree directory and do all further work there.
-
-## Step 4: Fix the error
-
-Based on your investigation:
-1. Locate the relevant code from the stack trace
-2. Understand the root cause
-3. Implement the fix
-4. Write or update tests to cover the error case
-
-## Step 5: Open a PR and monitor
-
-Use the `/open-pull-request` skill to open a PR.
-Include the Datadog error URL and Shortcut story link in the PR description.
-Use the `/watch-pr` skill to monitor the PR for CI results and review feedback.
-If CI fails, use the `/ci-failures` skill to get details and fix them.
-After pushing fixes, immediately re-run `/watch-pr` to wait for the next state change — do this automatically, without asking. Keep looping until the PR is merged or closed.
-
-## Step 6: Monitor the fix
-
-Create a Datadog notebook tracking the error rate before and after deployment.
+It fixes the error, opens the PR, and watches it. Report the issue URL, then run `end-workflow-session "<issue identifier>: handed to a Linear issue worker"` as your last action.
 
 # UI-facing work
 

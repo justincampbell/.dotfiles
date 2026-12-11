@@ -19,8 +19,10 @@ Blocks in this pane until a criterion fires, then resumes the session's Claude.
 Always on:
   inbox             resume-workflow-session messages (review-station verdicts arrive this way)
   merged closed conflict ci-failed review comment
-                    the branch's PR; review and comment ignore your own login and
-                    WAKE_IGNORE_AUTHORS (default: shortcut-integration github-actions)
+                    the branch's PR; review and comment ignore your own login, bots
+                    (logins ending in [bot] or -bot) and WAKE_IGNORE_AUTHORS (default:
+                    cursor github-actions shortcut-integration); ci-failed ignores a run
+                    whose only failures are cancelled checks
   refocus           my answer to a refocus ask this session filed
 Add with --wake:
   ci-passed ready draft auto-merge-disabled merge-queue-removed new-commit
@@ -140,12 +142,15 @@ workflow_state_set "$state_key" .wake_pid "$$"
 workflow_state_set "$state_key" .status parked
 
 me=$(gh api user -q .login 2>/dev/null || true)
-ignore=" $me ${WAKE_IGNORE_AUTHORS:-shortcut-integration github-actions} "
+ignore=" $me ${WAKE_IGNORE_AUTHORS:-cursor github-actions shortcut-integration} "
 
 # One gh-watch JSON line -> "criterion<TAB>summary" when it is a wake reason
 pr_reason() {
     jq -r --arg ignore "$ignore" '
-        def by_other: (.details.author // "") as $a | ($ignore | contains(" " + $a + " ") | not);
+        def by_other: (.details.author // "") as $a
+            | ($ignore | contains(" " + $a + " ") | not)
+            and ($a | test("(\\[bot\\]|-bot)$") | not)
+            and ((.details.author_type // "") != "Bot");
         if .event == "initial-state" then
             if .details.status == "merged" then ["merged", .summary]
             elif .details.status == "closed" then ["closed", .summary]
@@ -164,6 +169,13 @@ pr_reason() {
         elif .event == "merge-queue-removed" then ["merge-queue-removed", .summary]
         elif .event == "new-commit" then ["new-commit", .summary]
         else empty end | @tsv' 2>/dev/null
+}
+
+# True when some check failed outright, not only cancelled (gh pr checks buckets them apart)
+has_real_failure() {
+    local failed
+    failed=$(cd "$dir" && gh pr checks "$pr" --json bucket -q '[.[] | select(.bucket == "fail")] | length' 2>/dev/null) || return 0
+    [ "${failed:-1}" -gt 0 ]
 }
 
 file_stamp() { stat -f '%m' "$1" 2>/dev/null || echo none; }
@@ -194,6 +206,8 @@ while :; do
         if [ "$total" -gt "$pr_seen" ]; then
             while IFS=$'\t' read -r crit summary; do
                 [ -n "$crit" ] || continue
+                # A cancelled check counts as failed in gh-watch; wake only for a real failure
+                [ "$crit" = ci-failed ] && ! has_real_failure && continue
                 case " $pr_events " in *" $crit "*) add_reason "$summary" ;; esac
                 [ "$crit" = merged ] && { merged=true; pr_ended=MERGED; }
                 [ "$crit" = closed ] && pr_ended=CLOSED

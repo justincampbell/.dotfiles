@@ -92,10 +92,6 @@ case "$url" in
         workflow_name="fix-datadog-error"
         ;;
 
-    *app.datadoghq.com/incidents/*)
-        workflow_name="handle-datadog-incident"
-        ;;
-
     *github.com/*/pull/*)
         # Asks for the mode, then the model (modes that never reach the AI skip it)
         rex_action workflow_pr url="$url"
@@ -115,7 +111,7 @@ esac
 # Workflows with a URL arg go through launch-workflow (sets up the worktree and streams its output)
 # Others run directly
 case "$workflow_name" in
-    start-github-issue|review-github-pr|fix-datadog-error|handle-datadog-incident|open-github-repo)
+    start-github-issue|review-github-pr|fix-datadog-error|open-github-repo)
         popup "$workflow_name $(url_item "$url")" launch-workflow "$workflow_name" "$q_url"
         ;;
     *)

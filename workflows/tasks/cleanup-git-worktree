@@ -20,6 +20,9 @@ else
   exit 1
 fi
 
+# Run from a subfolder, use the worktree's root
+worktree_dir=$(git -C "$worktree_dir" rev-parse --show-toplevel 2>/dev/null || echo "$worktree_dir")
+
 # Verify this is a git directory (either .git file or .git directory)
 if [ ! -e "$worktree_dir/.git" ]; then
   echo "Error: $worktree_dir is not a git directory" >&2

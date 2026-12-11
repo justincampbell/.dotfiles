@@ -61,14 +61,30 @@ fi
 # Create worktree
 cd "$base_repo"
 
-# Fetch latest changes from origin
-with_timeout 300 git fetch origin >&2 || echo "Warning: fetch failed or timed out; continuing with local refs" >&2
+if git remote get-url origin > /dev/null 2>&1; then
+    # Fetch latest changes from origin
+    with_timeout 300 git fetch origin >&2 || echo "Warning: fetch failed or timed out; continuing with local refs" >&2
 
-# Get the default branch from origin
-default_branch=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@')
-if [ -z "$default_branch" ]; then
-    echo "Error: Cannot determine default branch. Run: git remote set-head origin --auto" >&2
-    exit 1
+    # Get the default branch from origin
+    default_branch=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@')
+    if [ -z "$default_branch" ]; then
+        echo "Error: Cannot determine default branch. Run: git remote set-head origin --auto" >&2
+        exit 1
+    fi
+    start_point="origin/$default_branch"
+else
+    # A local-only repo: branch from its local main or master, else the branch checked out now
+    default_branch=""
+    for b in main master; do
+        git show-ref --verify --quiet "refs/heads/$b" && { default_branch=$b; break; }
+    done
+    default_branch="${default_branch:-$(git branch --show-current)}"
+    if [ -z "$default_branch" ]; then
+        echo "Error: No origin remote and no local main or master branch to start from" >&2
+        exit 1
+    fi
+    echo "No origin remote; branching from local $default_branch" >&2
+    start_point="$default_branch"
 fi
 
 # Check if the branch already exists locally
@@ -85,9 +101,9 @@ if git show-ref --verify --quiet "refs/heads/$branch_name"; then
     # Create worktree from existing branch
     git worktree add "$worktree_dir" "$branch_name" >&2
 else
-    echo "Creating new branch $branch_name from $default_branch" >&2
-    # Create worktree with new branch based on origin's default branch (but don't track it)
-    git worktree add "$worktree_dir" --no-track -b "$branch_name" "origin/$default_branch" >&2
+    echo "Creating new branch $branch_name from $start_point" >&2
+    # Create worktree with new branch based on the default branch (but don't track it)
+    git worktree add "$worktree_dir" --no-track -b "$branch_name" "$start_point" >&2
 fi
 
 # Copy specified files if they exist in base repo

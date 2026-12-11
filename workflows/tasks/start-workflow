@@ -259,6 +259,14 @@ if [ -n "$processed_prompt" ]; then
     ai_command="$ai_cli \"\$(cat .workflow-prompt)\""
 fi
 
+# WORKFLOW_TEST=1: a test launch files its refocus items in a throwaway queue, not mine.
+# Nobody watches that queue, so the session asks in chat and review-station opens at once.
+if [ -n "${WORKFLOW_TEST:-}" ]; then
+    test_queue="${TMPDIR:-/tmp}/workflow-test-refocus"
+    mkdir -p "$test_queue"
+    ai_command="REFOCUS_DIR='$test_queue' $ai_command"
+fi
+
 mark_running() {
     workflow_state_set "$state_key" .workflow "$workflow_name"
     workflow_state_set "$state_key" .workflow_cli "$ai_cli"

@@ -1,0 +1,27 @@
+#!/bin/bash
+# Clone a GitHub repo to ~/Code/<org>/<repo> (unless it is there already) and print its path.
+# Usage: clone <org>/<repo>   (a github.com URL works too)
+# The shell's clone function in .profile wraps this and changes into the folder.
+set -euo pipefail
+
+if [ $# -ne 1 ]; then
+  echo "Usage: clone <org>/<repo>" >&2
+  exit 1
+fi
+
+name="${1#https://github.com/}"
+name="${name#git@github.com:}"
+name="${name%.git}"
+org="${name%%/*}"
+repo="$(echo "${name#*/}" | cut -d/ -f1)"
+if [ -z "$org" ] || [ -z "$repo" ] || [ "$org" = "$name" ]; then
+  echo "Usage: clone <org>/<repo>" >&2
+  exit 1
+fi
+
+dir="$HOME/Code/$org/$repo"
+if [ ! -d "$dir/.git" ]; then
+  mkdir -p "$HOME/Code/$org"
+  gh repo clone "$org/$repo" "$dir" >&2
+fi
+echo "$dir"

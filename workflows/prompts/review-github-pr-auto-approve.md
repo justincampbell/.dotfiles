@@ -19,12 +19,14 @@ Planning context: if this prompt ends with a **Planning session** section, that 
 If there are no concerns, approve the PR. Before approving, check if I have a pending review draft on the PR. If so, submit that pending review as the approval via the GitHub API instead of creating a new review. Otherwise, use `gh pr review --approve` with no body.
 After approving, report the outcome, then run `cleanup-git-worktree` as your very last action: it returns at once and removes the worktree and this session in the background a few seconds later, so nothing after it will run.
 
-If you do not approve, the decision is mine and it must not sit in chat. Write a brief to `/tmp/review-brief-<PR number>.md` (two lines on what the PR does, then the findings by severity with file and line, your recommended verdict at the top), queue the review from this worktree with `review-station --queue --brief /tmp/review-brief-<PR number>.md {{arg1}}`, then run `end-workflow-session "<PR number>: not approved, review queued, recommended <verdict>"` as your last action.
+If you do not approve, the decision is mine and it must not sit in chat. Write a brief to `/tmp/review-brief-<PR number>.md` (who requested it, as below, then two lines on what the PR does, then the findings by severity with file and line, your recommended verdict at the top), queue the review from this worktree with `review-station --queue --brief /tmp/review-brief-<PR number>.md {{arg1}}`, then run `end-workflow-session "<PR number>: not approved, review queued, recommended <verdict>"` as your last action.
+
+The brief's first line says who asked for this review. Read the PR's `review_requested` events with `gh api repos/<owner>/<repo>/issues/<PR number>/timeline --paginate`, and write one of: "Requested from you by @<login>", "Requested from your team <team> by @<login>" (often an automatic assignment), or "Not requested from you: launched by hand".
 
 ## Authored PRs
 
 If I am the PR author, address feedback or fix CI as needed.
-Use the `/ci-failures` skill to get details.
+For CI, find the failing checks with `gh pr checks`, then read each failed run's log with `gh run view <run id> --log-failed`.
 
 ## xit spec PRs
 

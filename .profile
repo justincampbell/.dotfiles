@@ -55,13 +55,10 @@ if [ -x "$(command -v chruby)" ]; then
 fi
 
 # Git + Prompt
+# bin/clone clones and prints the folder; this changes into it
 clone() {
-  org=$(echo $1 | cut -f 1 -d /)
-  repo=$(echo $1 | cut -f 2 -d /)
-  mkdir -p ~/Code/$org
-  cd ~/Code/$org
-  gh repo clone $org/$repo
-  cd $repo
+  local dir
+  dir=$(command clone "$@") && cd "$dir"
 }
 source ~/.dotfiles/prompt.sh
 git_changed() {
