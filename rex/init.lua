@@ -375,6 +375,25 @@ local function focused_cwd(ctx)
   return cwd or home
 end
 
+-- Make the app show a window. focus = true on new_window only makes it the session's active
+-- window on the server; the app keeps showing the tab it was on, so ask the app itself.
+local function show_window(ctx, window_id)
+  if not window_id then return end
+  local client = ctx.client_id
+  if not client then
+    for _, c in ipairs((rex.call("client.list") or {}).clients or {}) do
+      if c.info and c.info.kind == "app" then client = c.client_id break end
+    end
+  end
+  if not client then return end
+  pcall(rex.call, "client.perform", {
+    client_id = client,
+    action = "session.select",
+    args = { session_id = ctx.session_id, window_id = window_id },
+    timeout_ms = 2000,
+  })
+end
+
 -- A tab in the focused pane's directory with a command typed into its shell, so the tab
 -- stays a shell when the command exits.
 local function tab_with(name, title, command)
@@ -383,7 +402,7 @@ local function tab_with(name, title, command)
     title = title,
     category = "Workflow",
     run = function(ctx)
-      local _, err = rex.session.new_window{
+      local created, err = rex.session.new_window{
         focus = true,
         layout = rex.layout.block{
           flavor = terminal .. ".shell",
@@ -391,6 +410,7 @@ local function tab_with(name, title, command)
         },
       }
       if err ~= nil then error(err, 0) end
+      show_window(ctx, created and created.window_id)
     end,
   }
 end
