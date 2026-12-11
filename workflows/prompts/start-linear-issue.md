@@ -10,6 +10,7 @@ windows:
 You're going to work on a Linear issue: {{arg1}}
 
 Read the issue with the Linear tools (`get_issue`, then `list_comments` for its discussion) and come up with a plan for implementation.
+Before you start, find your planning session as "Finding your planning session" above describes.
 We are on the issue's branch in a git worktree, do not switch branches unless the issue instructions say otherwise. The branch name carries the issue identifier, so Linear links the PR to the issue on its own; also put the identifier in the PR title.
 Do not change the issue in Linear (state, assignee, comments, description) without my explicit yes.
 Use the `/open-pull-request` skill to open a PR.

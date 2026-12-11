@@ -206,7 +206,7 @@ if [ "$has_prompt" = true ]; then
         fi
         planner=$(planning_session_for_launch)
         if [ -n "$planner" ]; then
-            printf '\n# Planning session\n\nThe planning session `%s` launched this one: decisions and reviews for me go through it (see the planning-session rule above).\n' "$planner"
+            printf '\n# Planning session\n\nThe planning session `%s` launched this one: design decisions go through it, and everything else to me through refocus (see the planning-session rule above).\n' "$planner"
         fi
     } | {
         # Replace argument template variables ({{arg1}}, {{arg2}}, etc.)
