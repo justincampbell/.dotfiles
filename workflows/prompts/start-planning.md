@@ -1,6 +1,6 @@
 ---
 model: fable
-effort: high
+effort: medium
 windows:
   - name: ai
     command: "{{ai_cli}}"
