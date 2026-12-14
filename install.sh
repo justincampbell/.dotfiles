@@ -65,13 +65,10 @@ ln -fs ~/.dotfiles/direnv/direnvrc ~/.config/direnv/direnvrc
 # .envrc below them without `direnv allow`. Read in a child shell so -x doesn't trace the
 # rest of ~/.profile.local.
 direnv_trusted=$(bash -c '[ -f ~/.profile.local ] && source ~/.profile.local >/dev/null 2>&1; echo "${DIRENV_TRUSTED_PREFIXES:-}"')
+rm -f ~/.config/direnv/direnv.toml
+cp ~/.dotfiles/direnv/direnv.toml ~/.config/direnv/direnv.toml
 if [ -n "$direnv_trusted" ]; then
-  rm -f ~/.config/direnv/direnv.toml
-  {
-    echo "# Written by ~/.dotfiles/install.sh from DIRENV_TRUSTED_PREFIXES in ~/.profile.local"
-    echo "[whitelist]"
-    echo "prefix = [ $(printf '"%s", ' $direnv_trusted | sed 's/, $//') ]"
-  } > ~/.config/direnv/direnv.toml
+  printf '\n[whitelist]\nprefix = [ %s ]\n' "$(printf '"%s", ' $direnv_trusted | sed 's/, $//')" >> ~/.config/direnv/direnv.toml
 fi
 
 # Vim

@@ -1,0 +1,7 @@
+# direnv settings. install.sh copies this file to ~/.config/direnv/direnv.toml and adds a
+# [whitelist] for the folders in DIRENV_TRUSTED_PREFIXES (set in ~/.profile.local).
+
+[global]
+# Stay quiet when an .envrc loads; errors (such as a blocked .envrc) still print.
+hide_env_diff = true
+log_format = "-"
