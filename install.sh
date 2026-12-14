@@ -93,7 +93,7 @@ if [ -x "$(command -v claude)" ]; then
   if [ -d ~/Code/justincampbell/refocus ]; then
     claude plugin marketplace add ~/Code/justincampbell/refocus || true
   fi
-  for plugin in gh-watch@gh-watch github-block-comments@justincampbell-agent-plugins refocus@refocus; do
+  for plugin in agent-mode@justincampbell-agent-plugins gh-watch@gh-watch github-block-comments@justincampbell-agent-plugins refocus@refocus; do
     claude plugin install "$plugin" || true
   done
 fi
