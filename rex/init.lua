@@ -82,6 +82,7 @@ local function pr_flow(ctx, url)
       { id = "review-github-pr", title = "Review", detail = "r" },
       { id = "review-github-pr-auto-approve", title = "Review (auto-approve)", detail = "a" },
       { id = "fix-github-pr", title = "Fix CI / address feedback", detail = "f" },
+      { id = "explore-github-pr", title = "Explore", detail = "e" },
       { id = "checkout", title = "Just checkout", detail = "c" },
     },
   }
