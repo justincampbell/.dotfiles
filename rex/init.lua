@@ -376,49 +376,36 @@ local function focused_cwd(ctx)
   return cwd or home
 end
 
--- Make the app show a window. focus = true on new_window only makes it the session's active
--- window on the server; the app keeps showing the tab it was on, so ask the app itself.
-local function show_window(ctx, window_id)
-  if not window_id then return end
-  local client = ctx.client_id
-  if not client then
-    for _, c in ipairs((rex.call("client.list") or {}).clients or {}) do
-      if c.info and c.info.kind == "app" then client = c.client_id break end
-    end
-  end
-  if not client then return end
-  pcall(rex.call, "client.perform", {
-    client_id = client,
-    action = "session.select",
-    args = { session_id = ctx.session_id, window_id = window_id },
-    timeout_ms = 2000,
-  })
-end
-
--- A tab in the focused pane's directory with a command typed into its shell, so the tab
--- stays a shell when the command exits.
-local function tab_with(name, title, command)
+-- A pane beside the focused one, in its directory, zoomed to fill the window, with a command
+-- typed into its shell, so the pane stays a shell when the command exits. Tools for a worktree
+-- stay in its window: ctrl+b z unzooms to see the others, ctrl+b h/l moves between them.
+local function pane_with(name, title, command)
   rex.action{
     name = name,
     title = title,
     category = "Workflow",
     run = function(ctx)
-      local created, err = rex.session.new_window{
+      local created = rex.call("session.new_split", {
+        session_id = ctx.session_id,
+        anchor_id = ctx.block_id,
+        direction = "horizontal",
+        side = "after",
         focus = true,
         layout = rex.layout.block{
           flavor = terminal .. ".shell",
           options = { cwd = focused_cwd(ctx), initial_input = command() .. "\r" },
         },
-      }
-      if err ~= nil then error(err, 0) end
-      show_window(ctx, created and created.window_id)
+      })
+      local block = created and created.block_ids and created.block_ids[1]
+      if not block then error("Couldn't split the focused pane", 0) end
+      rex.call("session.zoom_block", { session_id = ctx.session_id, block_id = block, zoom = true })
     end,
   }
 end
 
-tab_with("ai_tab", "New Tab with AI CLI", function() return os.getenv("WORKFLOW_AI_CLI") or "claude" end)
-tab_with("revise_tab", "New Tab with revise --dev", function() return "revise --dev" end)
-tab_with("vim_tab", "New Tab with nvim File Picker",
+pane_with("ai_pane", "New Pane with AI CLI", function() return os.getenv("WORKFLOW_AI_CLI") or "claude" end)
+pane_with("revise_pane", "New Pane with revise --dev", function() return "revise --dev" end)
+pane_with("vim_pane", "New Pane with nvim File Picker",
   function() return [[nvim . -c "lua vim.schedule(function() require('fzf-lua').files() end)"]] end)
 
 -- A floating shell in dir, optionally running a command. Created here rather than by
@@ -563,9 +550,9 @@ rex.bind("ctrl+b>s", "session.switch")
 rex.bind("ctrl+b>shift+s", "session.switch")
 rex.bind("ctrl+b>shift+4", "session.rename")
 rex.bind("ctrl+b>r", "client.config.reload")
-rex.bind("ctrl+b>shift+c", "ai_tab")
-rex.bind("ctrl+b>shift+r", "revise_tab")
-rex.bind("ctrl+b>shift+v", "vim_tab")
+rex.bind("ctrl+b>shift+c", "ai_pane")
+rex.bind("ctrl+b>shift+r", "revise_pane")
+rex.bind("ctrl+b>shift+v", "vim_pane")
 rex.bind("ctrl+b>shift+1", "shell_popup")
 rex.bind("ctrl+b>g", "git_menu")
 rex.bind("ctrl+b>p", "pomodoro_start")
