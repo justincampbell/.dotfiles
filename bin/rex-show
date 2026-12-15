@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# rex-show: switch the Rex app to a running Claude session, by its name.
+#
+#   rex-show <name>        such as `rex-show workflows` or `rex-show assistant`
+#
+# Finds the running Claude session with that name (`claude agents`), reads the Rex pane
+# it runs in from its $REX_BLOCK, and asks the Rex app to show that pane's session and
+# tab, then focuses the pane. The name survives restarts, so a "Written by the
+# workflows Claude session" line keeps working after the session is relaunched.
+#
+# `rex focus` alone isn't enough: it moves focus on the server, but the app keeps
+# showing the tab it was on, so this asks the app itself ("Go to Session").
+#
+# When no session with that name is running, it says how to start one.
+set -euo pipefail
+
+name=${1:?usage: rex-show <claude session name>}
+
+source "$HOME/.dotfiles/workflows/shared.sh"
+
+# The newest running session with this name
+pid=$(claude agents --json 2> /dev/null \
+  | jq -r --arg n "$name" '[.[] | select(.name == $n and .pid != null)] | sort_by(.startedAt) | last | .pid // empty')
+
+if [ -z "$pid" ]; then
+  echo "No Claude session named $name is running." >&2
+  key=$(awk -F'\t' -v n="$name" '$2 == n { k = $1 } END { print k }' "$claude_session_names_file" 2> /dev/null)
+  url=$(planning-sessions --all 2> /dev/null | awk -F'\t' -v n="$name" '$1 == n && u == "" { u = $2 } END { print u }')
+  if [ "$key" = assistant ]; then
+    echo "Start it: start-planning assistant" >&2
+  elif [ -n "$url" ]; then
+    echo "Start it: start-planning $url" >&2
+  elif [ -d "$key" ]; then
+    echo "It last ran in $key. Start it: open-repo, then pick that folder." >&2
+  fi
+  exit 1
+fi
+
+# A process's environment follows its arguments in `ps eww`.
+block=$(ps eww -o command= -p "$pid" | tr ' ' '\n' | sed -n 's/^REX_BLOCK=//p' | head -1)
+if [ -z "$block" ]; then
+  echo "The $name session (pid $pid) isn't running in a Rex pane." >&2
+  exit 1
+fi
+
+info=$(rex block inspect "$block" --json)
+session=$(jq -r '.session_id' <<< "$info")
+window=$(jq -r '.block.window_id' <<< "$info")
+
+app=$(rex api call client.list | jq -r '[.clients[] | select(.info.kind == "app")][0].client_id // empty')
+if [ -z "$app" ]; then
+  echo "rex-show: no Rex app is connected" >&2
+  exit 1
+fi
+
+args=$(jq -n --arg c "$app" --arg s "$session" --arg w "$window" \
+  '{client_id: $c, action: "session.select", args: {session_id: $s, window_id: $w}, timeout_ms: 2000}')
+rex api call client.perform "$args" > /dev/null
+rex focus "$block" > /dev/null
