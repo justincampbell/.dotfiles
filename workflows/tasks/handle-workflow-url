@@ -1,6 +1,7 @@
 #!/bin/bash
 # Handle URLs by launching appropriate workflow
-# Usage: handle-workflow-url [url]   without a URL, uses Chrome's active tab (for a Shortcuts hotkey)
+# Usage: handle-workflow-url [url]   without a URL, uses the issue open in the Linear app when
+#                                    Linear is in front, else Chrome's active tab (for a Shortcuts hotkey)
 #        WORKFLOW_REPO=<org/repo> handle-workflow-url <linear-issue-url>   skips the repo picker
 #
 # Runs from refocus and other URL handlers with no terminal, so output goes to a tab in the
@@ -20,11 +21,48 @@ source "$SCRIPT_DIR/../shared.sh"
 
 url="${1:-}"
 
+# The app in front, by name ("Linear", "Google_Chrome"), skipping Rex and Shortcuts, which can
+# take focus while a Shortcuts hotkey runs this. lsappinfo lists apps front to back.
+frontmost_app() {
+    lsappinfo visibleProcessList | tr ' ' '\n' | sed -n 's/.*"\(.*\)":$/\1/p' \
+        | awk '!/^(Rex|Shortcuts)$/ && !found { print; found = 1 }'
+}
+
+# The URL of a Linear issue, from its identifier (ENG-123).
+linear_issue_url() {
+    linear_api 'query($id: String!) { issue(id: $id) { url } }' "$(jq -nc --arg id "$1" '{id: $id}')" \
+        | jq -er '.issue.url // empty'
+}
+
+# The URL of the issue the Linear app shows. Linear has no scripting support, but its window
+# title starts with the issue's identifier ("ENG-123 Fix the login page"), which the
+# Linear API turns into a URL.
+linear_app_issue_url() {
+    local title id
+    title=$(osascript -e 'tell application "System Events" to get name of front window of process "Linear"' 2>&1) || true
+    if [[ "$title" == *"assistive access"* ]]; then
+        osascript -e 'display notification "Reading the Linear window needs Accessibility access for Shortcuts (System Settings › Privacy & Security › Accessibility)" with title "Workflow"'
+        return 2
+    fi
+    id=$(grep -oE '^[A-Z][A-Z0-9]*-[0-9]+' <<< "$title") || return 1
+    linear_issue_url "$id"
+}
+
 if [ -z "$url" ]; then
-    url=$(osascript -e 'tell application "Google Chrome" to get URL of active tab of front window' 2>/dev/null || true)
-    if [ -z "$url" ]; then
-        osascript -e 'display notification "No active Chrome tab found" with title "Workflow"'
-        exit 1
+    front=$(frontmost_app) || true
+    if [ "$front" = "Linear" ]; then
+        url=$(linear_app_issue_url) && rc=0 || rc=$?
+        [ "$rc" != 2 ] || exit 1   # already said why
+        if [ -z "$url" ]; then
+            osascript -e 'display notification "Open an issue in Linear first" with title "Workflow"'
+            exit 1
+        fi
+    else
+        url=$(osascript -e 'tell application "Google Chrome" to get URL of active tab of front window' 2>/dev/null || true)
+        if [ -z "$url" ]; then
+            osascript -e 'display notification "No active Chrome tab found" with title "Workflow"'
+            exit 1
+        fi
     fi
 fi
 
