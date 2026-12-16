@@ -84,7 +84,15 @@ diff_attachment() {
 
 url=$(pr_url)
 diff_file=""
-if [[ "$url" =~ /pull/([0-9]+) ]]; then
+# station-diff: review the attached patch even with a PR URL, as a stacked PR's
+# review does (revise would diff its worktree against main, taking in the PRs below)
+case ",${REFOCUS_ITEM_TAGS:-}," in
+    *,station-diff,*) diff_file=$(diff_attachment) ;;
+esac
+if [ -n "$diff_file" ]; then
+    short="$REFOCUS_ITEM_ID"
+    [[ "$url" =~ /pull/([0-9]+) ]] && short="${BASH_REMATCH[1]}"
+elif [[ "$url" =~ /pull/([0-9]+) ]]; then
     short="${BASH_REMATCH[1]}"
 else
     diff_file=$(diff_attachment)
@@ -112,7 +120,7 @@ brief="${TMPDIR:-/tmp}/refocus-review-$REFOCUS_ITEM_ID.md"
     fi
 } > "$brief"
 
-# No PR: revise reviews the attached patch in a tab, no worktree; the verdict and
+# No PR, or station-diff: revise reviews the attached patch in a tab, no worktree; the verdict and
 # comments answer the item, and its asker hears that
 if [ -n "$diff_file" ]; then
     dir="${REFOCUS_ITEM_DIR:-$HOME}"

@@ -136,6 +136,10 @@ case "$url" in
         exit 0
         ;;
 
+    *github.com/*/stack/*)
+        workflow_name="review-github-stack"
+        ;;
+
     *github.com/*/*)
         workflow_name="open-github-repo"
         ;;
@@ -149,7 +153,7 @@ esac
 # Workflows with a URL arg go through launch-workflow (sets up the worktree and streams its output)
 # Others run directly
 case "$workflow_name" in
-    start-github-issue|review-github-pr|fix-datadog-error|open-github-repo)
+    start-github-issue|review-github-pr|review-github-stack|fix-datadog-error|open-github-repo)
         popup "$workflow_name $(url_item "$url")" launch-workflow "$workflow_name" "$q_url"
         ;;
     *)

@@ -1,0 +1,29 @@
+#!/bin/bash
+# Creates a worktree on the top branch of a GitHub stack of pull requests, which
+# holds every PR's changes, and prints its path (for task chaining).
+# Takes the stack's URL or the URL of any PR in it.
+# Usage: checkout-github-stack <github-stack-url | github-pr-url>
+
+set -euo pipefail
+
+tasks_dir="$(cd "$(dirname "$0")" && pwd)"
+source "$tasks_dir/../shared.sh"
+
+url="${1:-}"
+if [[ "$url" =~ github\.com/([^/]+)/([^/]+)/stack/([0-9]+) ]]; then
+    org="${BASH_REMATCH[1]}" repo="${BASH_REMATCH[2]}" stack="${BASH_REMATCH[3]}"
+elif [[ "$url" =~ github\.com/([^/]+)/([^/]+)/pull/([0-9]+) ]]; then
+    org="${BASH_REMATCH[1]}" repo="${BASH_REMATCH[2]}"
+    stack=$(with_timeout 120 gh api "repos/$org/$repo/pulls/${BASH_REMATCH[3]}" --jq '.stack.number // empty')
+    [ -n "$stack" ] || { echo "Error: $url isn't part of a stack" >&2; exit 1; }
+else
+    echo "Usage: checkout-github-stack <github-stack-url | github-pr-url>" >&2
+    exit 1
+fi
+
+# The API lists the stack's PRs bottom to top
+top=$(with_timeout 120 gh api "repos/$org/$repo/stacks/$stack" --jq '.pull_requests[-1].html_url')
+[ -n "$top" ] || { echo "Error: stack $stack in $org/$repo has no pull requests" >&2; exit 1; }
+echo "Top of stack $stack: $top" >&2
+
+"$tasks_dir/checkout-github-pr" "$top"
