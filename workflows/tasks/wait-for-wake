@@ -111,7 +111,8 @@ done
 
 children=()
 cleanup_children() {
-    for p in "${children[@]+"${children[@]}"}"; do kill "$p" 2>/dev/null; done
+    # gh runs the extension as its own child, which outlives a killed gh: stop it first
+    for p in "${children[@]+"${children[@]}"}"; do pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; done
     workflow_state_set "$state_key" .wake_pid ""
     "$rex_status" clear
     [ -n "$name" ] && { rex_unmark_parked "$block" "$name" || true; }
@@ -279,7 +280,7 @@ fi
 rm -f "$sd/spec"
 message=""
 if [ -n "$reasons" ]; then
-    message="Woken from end-workflow-session's park by:"$'\n'"$reasons"$'\n'"Check the current state and act per your workflow; when it only waits again, park with end-workflow-session."
+    message="Woken from end-workflow-session's park by:"$'\n'"$reasons"$'\n'"Check the current state and act per your workflow. Until you park again, keep one watch on your PR running (/watch-pr, persistent); when it only waits again, stop that watch and park with end-workflow-session."
 fi
 cmd="$resume_cli"
 [ -n "$message" ] && cmd="$cmd -- $(printf '%q' "$message")"
