@@ -120,7 +120,7 @@ cleanup_children() {
 trap cleanup_children EXIT
 trap 'exit 130' INT TERM
 
-read -r pr pr_state < <(cd "$dir" && gh pr view --json number,state -q '"\(.number) \(.state)"' 2>/dev/null)
+read -r pr pr_state pr_author pr_head < <(cd "$dir" && gh pr view --json number,state,author,headRefOid -q '"\(.number) \(.state) \(.author.login) \(.headRefOid)"' 2>/dev/null)
 # A closed or merged PR fires again the moment it is watched, so once a wake has reported it, re-parks leave it alone
 pr_note=""
 if [ -n "${pr:-}" ] && [ "$pr_state" != OPEN ] && [ "$(cat "$sd/pr-ended" 2>/dev/null)" = "$pr $pr_state" ]; then
@@ -143,6 +143,11 @@ workflow_state_set "$state_key" .wake_pid "$$"
 workflow_state_set "$state_key" .status parked
 
 me=$(gh api user -q .login 2>/dev/null || true)
+# Someone else's PR (one this session reviews): its conflicts and failing CI are the
+# author's to fix, and nothing the session does clears them, so they don't wake it
+if [ -n "${pr:-}" ] && [ -n "$me" ] && [ -n "${pr_author:-}" ] && [ "$pr_author" != "$me" ]; then
+    pr_events=$(tr ' ' '\n' <<< "$pr_events" | grep -vxE 'conflict|ci-failed' | paste -sd ' ' -)
+fi
 ignore=" $me ${WAKE_IGNORE_AUTHORS:-cursor github-actions shortcut-integration} "
 
 # One gh-watch JSON line -> "criterion<TAB>summary" when it is a wake reason
@@ -209,6 +214,11 @@ while :; do
                 [ -n "$crit" ] || continue
                 # A cancelled check counts as failed in gh-watch; wake only for a real failure
                 [ "$crit" = ci-failed ] && ! has_real_failure && continue
+                # A conflict already reported at this head would wake every re-park; report it once
+                if [ "$crit" = conflict ]; then
+                    [ "$(cat "$sd/pr-conflict" 2>/dev/null)" = "$pr $pr_head" ] && continue
+                    case " $pr_events " in *" conflict "*) echo "$pr $pr_head" > "$sd/pr-conflict" ;; esac
+                fi
                 case " $pr_events " in *" $crit "*) add_reason "$summary" ;; esac
                 [ "$crit" = merged ] && { merged=true; pr_ended=MERGED; }
                 [ "$crit" = closed ] && pr_ended=CLOSED
