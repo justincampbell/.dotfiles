@@ -30,6 +30,8 @@ Add with --wake:
   file:PATH         PATH appears or changes
   after:DURATION    a timer: 45m, 2h, 1d
   until:COMMAND     COMMAND exits 0 (checked each minute)
+  issue:URL         a GitHub issue (one you filed): a comment from someone else, a linked
+                    PR, or closing it. Repeat for several issues.
 
 --done labels the tab "✅ <name>" instead of "💤 <name>": the session parked with nothing
 left to do. It still wakes and resumes the same way.
@@ -102,6 +104,7 @@ pr_events="merged closed conflict ci-failed review comment"
 deadline=""
 files=()
 untils=()
+issues=()
 for c in "${extra[@]+"${extra[@]}"}"; do
     case "$c" in
         ci-passed|ready|draft|auto-merge-disabled|merge-queue-removed|new-commit) pr_events="$pr_events $c" ;;
@@ -111,6 +114,7 @@ for c in "${extra[@]+"${extra[@]}"}"; do
             case "$d" in *m) s=60 ;; *h) s=3600 ;; *d) s=86400 ;; *) echo "bad duration: $d" >&2; exit 1 ;; esac
             deadline=$(( $(date +%s) + n * s )) ;;
         until:*) untils+=("${c#until:}") ;;
+        issue:*) issues+=("${c#issue:}") ;;
         *) echo "unknown criterion: $c" >&2; usage ;;
     esac
 done
@@ -145,6 +149,13 @@ if command -v refocus > /dev/null && [ -n "$name" ]; then
     refocus monitor --from "$name" --name "$name" --json >> "$sd/refocus.jsonl" 2> /dev/null &
     children+=($!)
 fi
+issue_seen=()
+for i in "${!issues[@]}"; do
+    : > "$sd/issue-$i.jsonl"
+    (exec gh watch issue "${issues[$i]}") >> "$sd/issue-$i.jsonl" 2> /dev/null &
+    children+=($!)
+    issue_seen[i]=0
+done
 workflow_state_set "$state_key" .wake_pid "$$"
 workflow_state_set "$state_key" .status parked
 
@@ -181,6 +192,18 @@ pr_reason() {
         elif .event == "merge-queue-removed" then ["merge-queue-removed", .summary]
         elif .event == "new-commit" then ["new-commit", .summary]
         else empty end | @tsv' 2>/dev/null
+}
+
+# One gh-watch issue line -> a wake summary, or nothing. The initial state is only a snapshot.
+issue_reason() {
+    jq -r --arg ignore "$ignore" --arg url "$1" '
+        def by_other: (.details.author // "") as $a
+            | ($ignore | contains(" " + $a + " ") | not)
+            and ($a | test("(\\[bot\\]|-bot)$") | not);
+        if .event == "comment-added" and by_other then "\($url): \(.summary)"
+        elif .event == "issue-linked-pr" or .event == "issue-closed" or .event == "issue-reopened"
+            then "\($url): \(.summary)"
+        else empty end' 2>/dev/null
 }
 
 # True when some check failed outright, not only cancelled (gh pr checks buckets them apart)
@@ -232,6 +255,14 @@ while :; do
             pr_seen=$total
         fi
     fi
+    for i in "${!issues[@]}"; do
+        total=$(wc -l < "$sd/issue-$i.jsonl" | tr -d ' ')
+        if [ "$total" -gt "${issue_seen[i]}" ]; then
+            while IFS= read -r r; do [ -n "$r" ] && add_reason "$r"; done < <(sed -n "$((issue_seen[i] + 1)),${total}p" "$sd/issue-$i.jsonl" \
+                | while IFS= read -r line; do issue_reason "${issues[$i]}" <<< "$line"; done)
+            issue_seen[i]=$total
+        fi
+    done
     if [ -f "$sd/refocus.jsonl" ]; then
         total=$(wc -l < "$sd/refocus.jsonl" | tr -d ' ')
         if [ "$total" -gt "$refocus_seen" ]; then
