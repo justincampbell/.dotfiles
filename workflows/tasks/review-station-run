@@ -5,6 +5,7 @@
 # Usage: review-station-run <comments-file> <verdict-file> <done-file> [brief-file] [station-id]
 # On approve the station is finished: its server is parked and the server pane
 # closed. On request-changes the server stays for the fix to come back to.
+# REVIEW_BASE=<ref> diffs the branch against <ref> (a stacked PR's base) instead of main.
 # REVIEW_DIFF=<file> reviews that patch instead of the worktree's branch; the
 # asker hears the answer through refocus, so no session is resumed and the
 # item is left answered for the asker to close.
@@ -59,6 +60,8 @@ if [ -n "$brief" ] && [ -f "$brief" ]; then
     fi
 fi
 [ "$native_verdict" = true ] && args+=(--verdict)
+# A stacked PR: review-station passes its base, so only this PR's changes show
+[ -n "${REVIEW_BASE:-}" ] && [ -z "${REVIEW_DIFF:-}" ] && grep -q -- '--base' <<< "$help" && args+=(--base "$REVIEW_BASE")
 [ -n "${REVIEW_DIFF:-}" ] && args+=("$REVIEW_DIFF")
 
 "$(dirname "$0")/rex-status" blocked "Review $(basename "$comments" .md | sed 's/^revise-/#/'): waiting for your verdict" question

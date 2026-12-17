@@ -22,9 +22,8 @@ Do not approve any PR unless I tell you to. Do not leave comments on GitHub.
 
 Findings do not go in chat; I read them inside each PR's diff. For each PR, as you finish it:
 
-1. Write its diff to `/tmp/review-<PR number>.diff` with the three-dot diff above.
-2. Write a brief to `/tmp/review-brief-<PR number>.md`: who requested it (below); where it sits ("3 of 9 in the stack, on top of <the PR below's title>"); two lines on what it does; then the findings ordered by severity, each with the file and line and your recommended verdict at the top (approve / request changes / discuss).
-3. File it: `refocus ask "Review #<number>: <title>?" --kind review --url <PR URL> --attach /tmp/review-<PR number>.diff --body-file /tmp/review-brief-<PR number>.md --tag station-diff`. The `station-diff` tag makes refocus open the attached diff in revise, so I see only this PR's changes; a station on the branch would diff against main and take in every PR below it.
+1. Write a brief to `/tmp/review-brief-<PR number>.md`: who requested it (below); where it sits ("3 of 9 in the stack, on top of <the PR below's title>"); two lines on what it does; then the findings ordered by severity, each with the file and line and your recommended verdict at the top (approve / request changes / discuss).
+2. Queue it: `review-station --queue --brief /tmp/review-brief-<PR number>.md <PR URL>`. It files a refocus review ask; when I start it, the station opens that PR's own worktree with revise diffing against the PR below (its base), so I see only this PR's changes and can move around its files.
 
 File each PR's review as soon as it's done rather than all at the end, so I can start on the bottom of the stack while you work up it. When every PR is filed, run `end-workflow-session "stack <number>: <count> reviews queued"`.
 

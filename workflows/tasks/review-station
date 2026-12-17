@@ -86,8 +86,17 @@ fi
 worktree_dir=$(prepare-worktree "$target")
 slug=$(basename "$worktree_dir")
 # PR number first: stacked PRs share a story number
+base_env=""
 if [[ "$target" =~ /pull/([0-9]+) ]]; then
     short="${BASH_REMATCH[1]}"
+    # A stacked PR's base is another feature branch: revise diffs against it, not the
+    # default branch, so the station shows only this PR's changes
+    pr_base=$(cd "$worktree_dir" && gh pr view "$target" --json baseRefName -q .baseRefName 2>/dev/null || true)
+    repo_default=$(cd "$worktree_dir" && gh repo view --json defaultBranchRef -q .defaultBranchRef.name 2>/dev/null || true)
+    if [ -n "$pr_base" ] && [ -n "$repo_default" ] && [ "$pr_base" != "$repo_default" ] \
+        && git -C "$worktree_dir" fetch -q origin "$pr_base" 2>/dev/null; then
+        base_env="REVIEW_BASE=$(printf '%q' "origin/$pr_base") "
+    fi
 else
     short=$(echo "$slug" | grep -oE '[0-9]{4,}' | head -1 || true)
     short="${short:-${slug:0:24}}"
@@ -243,7 +252,7 @@ if [ "$review" = true ]; then
         fi
     fi
     # `; exit` closes the review pane once the verdict is recorded
-    review_line="${ship_env}${author_env}${keep_comments}$(printf '%q ' "$tasks_dir/review-station-run" "$comments_file" "$verdict_file" "$done_file" "$brief" "$short")"
+    review_line="${base_env}${ship_env}${author_env}${keep_comments}$(printf '%q ' "$tasks_dir/review-station-run" "$comments_file" "$verdict_file" "$done_file" "$brief" "$short")"
     workflow_state_set "$worktree_dir" .commands.review "$review_line"
     rex_type "$review_block" "${review_line}; exit"
 fi
