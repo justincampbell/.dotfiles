@@ -84,11 +84,19 @@ diff_attachment() {
 
 url=$(pr_url)
 diff_file=""
-if [[ "$url" =~ /pull/([0-9]+) ]]; then
+worktree=""
+# Only the item's own URL rules this out: pr_url also guesses a PR from "#123" in the text
+if ! [[ "${REFOCUS_ITEM_URL:-}" =~ /pull/[0-9]+ ]] && [ -n "${REFOCUS_ITEM_DIR:-}" ] \
+    && git -C "$REFOCUS_ITEM_DIR" rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+    # A code change asked with --dir: revise opens in its worktree, so file navigation
+    # works; an attached diff is then only for reading the ask elsewhere (the phone)
+    worktree="$REFOCUS_ITEM_DIR"
+    short="$REFOCUS_ITEM_ID"
+elif [[ "$url" =~ /pull/([0-9]+) ]]; then
     short="${BASH_REMATCH[1]}"
 else
     diff_file=$(diff_attachment)
-    [ -n "$diff_file" ] || fail "no pull request in ${REFOCUS_ITEM_ID:-the item}'s URL, next, or body, and no diff attached"
+    [ -n "$diff_file" ] || fail "no pull request in ${REFOCUS_ITEM_ID:-the item}'s URL, next, or body, no git worktree in its dir, and no diff attached"
     short="$REFOCUS_ITEM_ID"
 fi
 
@@ -112,14 +120,14 @@ brief="${TMPDIR:-/tmp}/refocus-review-$REFOCUS_ITEM_ID.md"
     fi
 } > "$brief"
 
-# No PR: revise reviews the attached patch in a tab, no worktree; the verdict and
-# comments answer the item, and its asker hears that
-if [ -n "$diff_file" ]; then
+# No PR: revise reviews the attached patch, or the --dir worktree, in a tab;
+# the verdict and comments answer the item, and its asker hears that
+if [ -n "$diff_file" ] || [ -n "$worktree" ]; then
     dir="${REFOCUS_ITEM_DIR:-$HOME}"
     [ -d "$dir" ] || dir="$HOME"
     key="review:$REFOCUS_ITEM_ID"
     block=$(rex window new -s "$session" "review-$short" -c "$dir" --json | jq -er '.block_ids[0]')
-    line="REVIEW_DIFF=$(printf '%q' "$diff_file") $(printf '%q ' "$tasks_dir/review-station-run" "/tmp/revise-$short.md" "/tmp/revise-$short.verdict" "/tmp/revise-$short.done" "$brief" "")"
+    line="${diff_file:+REVIEW_DIFF=$(printf '%q' "$diff_file") }$(printf '%q ' "$tasks_dir/review-station-run" "/tmp/revise-$short.md" "/tmp/revise-$short.verdict" "/tmp/revise-$short.done" "$brief" "")"
     rm -f "/tmp/revise-$short.md" "/tmp/revise-$short.verdict" "/tmp/revise-$short.done"
     workflow_state_set "$key" .dir "$(cd "$dir" && pwd -P)"
     workflow_state_set "$key" .session_id "$session"
