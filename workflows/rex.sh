@@ -151,19 +151,25 @@ rex_tab_label() {
         | jq -r --arg w "$window" '.windows[] | select(.window_id == $w) | .label // empty'
 }
 
-# Parked tabs are labeled with WORKFLOW_PARKED_PREFIX (default "💤 ") and the session's name,
+# Parked tabs are labeled with WORKFLOW_PARKED_PREFIX (default "💤 ") and the session's name, or
+# WORKFLOW_DONE_PREFIX (default "✅ ") when the session parked with nothing left to do,
 # since Rex shows a tab running a shell script as "bash <folder>" and ignores the title the
 # script sets. An empty prefix labels the tab with the name alone.
+# Usage: rex_parked_label <name> [done]
 rex_parked_label() {
-    echo "${WORKFLOW_PARKED_PREFIX-💤 }$1"
+    if [ "${2:-}" = done ]; then
+        echo "${WORKFLOW_DONE_PREFIX-✅ }$1"
+    else
+        echo "${WORKFLOW_PARKED_PREFIX-💤 }$1"
+    fi
 }
 
 # Label an unlabeled tab as parked. A tab someone named is left alone.
-# Usage: rex_mark_parked <block> <name>
+# Usage: rex_mark_parked <block> <name> [done]
 rex_mark_parked() {
     local label want
     label=$(rex_tab_label "$1") || return 0
-    want=$(rex_parked_label "$2")
+    want=$(rex_parked_label "$2" "${3:-}")
     case "$label" in "Window "*) rex_rename_tab "$1" "$want" ;; esac
 }
 
@@ -173,7 +179,9 @@ rex_mark_parked() {
 rex_unmark_parked() {
     local label
     label=$(rex_tab_label "$1") || return 0
-    [ "$label" = "$(rex_parked_label "$2")" ] && rex_rename_tab "$1" ""
+    if [ "$label" = "$(rex_parked_label "$2")" ] || [ "$label" = "$(rex_parked_label "$2" done)" ]; then
+        rex_rename_tab "$1" ""
+    fi
     return 0
 }
 

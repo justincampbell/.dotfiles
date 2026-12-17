@@ -3,7 +3,7 @@
 # resumes its Claude (resume_cli in the tab's workflow state) with a message saying what. A merged PR on a
 # clean worktree cleans the worktree up instead. Enter resumes by hand.
 # Run by end-workflow-session; `morning --parked` re-parks sessions after a reboot (--restore).
-# Usage: wait-for-wake [--status TEXT] [--wake CRITERION]... [--restore]
+# Usage: wait-for-wake [--status TEXT] [--wake CRITERION]... [--done] [--restore]
 
 # The whole script is one brace group: bash parses it before running, so editing this
 # file can't corrupt the parked panes already running it (they sit here for days).
@@ -12,7 +12,7 @@ set -uo pipefail
 
 usage() {
     cat >&2 <<'EOF'
-Usage: wait-for-wake [--status TEXT] [--wake CRITERION]... [--restore]
+Usage: wait-for-wake [--status TEXT] [--wake CRITERION]... [--done] [--restore]
 
 Blocks in this pane until a criterion fires, then resumes the session's Claude.
 
@@ -31,6 +31,8 @@ Add with --wake:
   after:DURATION    a timer: 45m, 2h, 1d
   until:COMMAND     COMMAND exits 0 (checked each minute)
 
+--done labels the tab "✅ <name>" instead of "💤 <name>": the session parked with nothing
+left to do. It still wakes and resumes the same way.
 --restore re-parks from the saved spec (after a reboot) and asks gh-watch for what
 changed while nothing was watching.
 EOF
@@ -41,12 +43,14 @@ export PATH="$HOME/.dotfiles/workflows/tasks:$HOME/.dotfiles/bin:$HOME/.local/bi
 
 status=""
 restore=false
+done_flag=""
 extra=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --status) status="${2:-}"; shift 2 ;;
         --wake) [ -n "${2:-}" ] || usage; extra+=("$2"); shift 2 ;;
         --restore) restore=true; shift ;;
+        --done) done_flag=done; shift ;;
         *) usage ;;
     esac
 done
@@ -61,6 +65,7 @@ mkdir -p "$sd/inbox"
 
 if [ "$restore" = true ] && [ -f "$sd/spec" ]; then
     status=$(jq -r '.status' "$sd/spec")
+    [ "$(jq -r '.done // false' "$sd/spec")" = true ] && done_flag=done
     extra=()
     while IFS= read -r c; do [ -n "$c" ] && extra+=("$c"); done < <(jq -r '.wake[]' "$sd/spec")
 fi
@@ -83,14 +88,15 @@ name=$(sed -nE "s/.*--name '?([^' ]+)'?.*/\1/p" <<< "$resume_cli")
 # Claude titled the unlabeled tab while it ran; keep that title while parked
 [ -n "$name" ] && printf '\033]0;%s\a' "$name"
 # Rex ignores a title set by a shell script, so label the tab until this exits
-[ -n "$name" ] && { rex_mark_parked "$block" "$name" || true; }
+[ -n "$name" ] && { rex_mark_parked "$block" "$name" "$done_flag" || true; }
 
 jq -n --arg dir "$dir" --arg key "$state_key" \
     --arg session "$(rex session inspect "$block" --json 2>/dev/null | jq -r '.label // empty')" \
     --arg tab "$name" \
     --arg workflow "$(workflow_state_get "$state_key" .workflow)" --arg resume_cli "$resume_cli" \
-    --arg status "$status" --args '{dir: $dir, key: $key, session: $session, tab: $tab, workflow: $workflow,
-        resume_cli: $resume_cli, status: $status, wake: $ARGS.positional}' "${extra[@]+"${extra[@]}"}" > "$sd/spec"
+    --arg status "$status" --argjson done "$([ -n "$done_flag" ] && echo true || echo false)" \
+    --args '{dir: $dir, key: $key, session: $session, tab: $tab, workflow: $workflow,
+        resume_cli: $resume_cli, status: $status, done: $done, wake: $ARGS.positional}' "${extra[@]+"${extra[@]}"}" > "$sd/spec"
 
 pr_events="merged closed conflict ci-failed review comment"
 deadline=""
@@ -199,7 +205,7 @@ first_hit=0
 settle="${WAKE_SETTLE:-20}"
 
 clear
-printf '\033[1mParked %s\033[0m  %s\n' "$(date '+%a %H:%M')" "$status"
+printf '\033[1m%s %s\033[0m  %s\n' "$([ -n "$done_flag" ] && echo "Done, parked" || echo Parked)" "$(date '+%a %H:%M')" "$status"
 waking_on=$(printf 'inbox %s%s%s' "${name:+refocus answers to $name, }" "${pr:+PR #$pr ($pr_events) }" "${extra[*]+${extra[*]}}")
 printf 'Waking on: %s\n' "$waking_on"
 "$rex_status" idle "Parked: waking on $waking_on"
@@ -290,7 +296,7 @@ fi
 rm -f "$sd/spec"
 message=""
 if [ -n "$reasons" ]; then
-    message="Woken from end-workflow-session's park by:"$'\n'"$reasons"$'\n'"Check the current state and act per your workflow. Until you park again, keep one watch on your PR running (/watch-pr, persistent); when it only waits again, stop that watch and park with end-workflow-session."
+    message="Woken from end-workflow-session's park by:"$'\n'"$reasons"$'\n'"Check the current state and act per your workflow. Until you park again, keep one watch on your PR running (/watch-pr, persistent); when it only waits again, stop that watch and park with end-workflow-session (add --done when nothing is left to do)."
 fi
 cmd="$resume_cli"
 [ -n "$message" ] && cmd="$cmd -- $(printf '%q' "$message")"

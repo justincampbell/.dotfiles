@@ -3,13 +3,13 @@
 # to active work. The worktree and its tab stay, and the ai pane parks in
 # wait-for-wake: it resumes the conversation (`claude --continue`) when the PR, a
 # refocus answer, or a --wake criterion needs it, and cleans up after a merge.
-# Usage: end-workflow-session [--wake CRITERION]... "<one-line status>"
+# Usage: end-workflow-session [--done] [--wake CRITERION]... "<one-line status>"
 
 set -euo pipefail
 
 usage() {
     cat >&2 <<'EOF'
-Usage: end-workflow-session [--wake CRITERION]... "<one-line status>"
+Usage: end-workflow-session [--done] [--wake CRITERION]... "<one-line status>"
 
 Ends THIS session's Claude process (the one running the command). Run it only as
 the last step, after everything the workflow asked for is done and reported. The
@@ -22,6 +22,10 @@ else, when a refocus ask it filed is answered, and on review-station verdicts.
 --wake adds criteria (repeatable): ci-passed, ready, draft, auto-merge-disabled,
 merge-queue-removed, new-commit, file:PATH, after:45m|2h|1d, until:COMMAND.
 `wait-for-wake --help` describes each.
+--done: nothing is left for this session to do (its review is filed and closed, or its
+PR merged with nothing to follow up). The tab shows "✅ <name>" instead of "💤 <name>",
+so it reads as finished rather than waiting; it still wakes and resumes the same way,
+and Justin closes it when he's sure. Leave it off while the session waits on something.
 Set END_WORKFLOW_DRY_RUN=1 to see which process would be ended.
 EOF
 }
@@ -31,6 +35,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         -h|--help) usage; exit 1 ;;
         --wake) [ -n "${2:-}" ] || { usage; exit 1; }; wake_args+=(--wake "$2"); shift 2 ;;
+        --done) wake_args+=(--done); shift ;;
         -*) usage; exit 1 ;;
         *) break ;;
     esac
