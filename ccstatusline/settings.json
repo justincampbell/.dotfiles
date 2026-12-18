@@ -52,6 +52,12 @@
         "preserveColors": true
       },
       {
+        "id": "7a74ff90-54ae-40ff-bea8-9b07afdaa44d",
+        "type": "custom-command",
+        "commandPath": "claude-agent-modes",
+        "preserveColors": true
+      },
+      {
         "id": "channels-1",
         "type": "channels",
         "metadata": {

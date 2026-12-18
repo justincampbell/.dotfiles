@@ -1,0 +1,46 @@
+#!/bin/bash
+# Prints the agent modes in effect for the Claude Code session whose status line JSON is on
+# stdin, as "<glyph> pr <glyph> refocus", each glyph and its label colored by its mode.
+# The PR mode comes from agent-mode for the session's folder (manual when none is saved;
+# an unknown value counts as manual, as agent-mode's hook reads it). The refocus mode is
+# the session's own, which agent-mode's refocus setting turns off at session start and
+# /refocus changes.
+#
+# PR modes (Nerd Font glyphs): none, gray circle-slash (it only pushes, no pull request);
+# manual, yellow person (you write the description); draft, green pencil (the agent writes
+# it); auto, blue rocket (the agent marks it ready). Refocus: green bell when on, gray
+# crossed-out bell when off.
+
+input=$(cat)
+session_id=$(jq -r '.session_id // empty' <<< "$input" 2>/dev/null)
+dir=$(jq -r '.workspace.current_dir // .cwd // empty' <<< "$input" 2>/dev/null)
+dir=${dir:-$PWD}
+
+gray=$'\033[90m' green=$'\033[32m' yellow=$'\033[33m' blue=$'\033[34m' reset=$'\033[0m'
+# UTF-8 bytes (macOS bash 3.2 has no \u escapes): U+F05E U+F007 U+F040 U+F135 U+F0F3 U+F1F6
+no_pr=$'\xef\x81\x9e' person=$'\xef\x80\x87' pencil=$'\xef\x81\x80'
+rocket=$'\xef\x84\xb5' bell=$'\xef\x83\xb3' bell_off=$'\xef\x87\xb6'
+show() { printf '%s%s %s%s' "$2" "$3" "$1" "$reset"; } # show <label> <color> <glyph>
+
+parts=()
+if command -v agent-mode >/dev/null; then
+    pr=$(agent-mode get pr --dir "$dir" --default manual 2>/dev/null)
+    case "$pr" in
+        none) parts+=("$(show pr "$gray" "$no_pr")") ;;
+        draft) parts+=("$(show pr "$green" "$pencil")") ;;
+        auto) parts+=("$(show pr "$blue" "$rocket")") ;;
+        *) parts+=("$(show pr "$yellow" "$person")") ;;
+    esac
+fi
+if command -v refocus >/dev/null && [ -n "$session_id" ]; then
+    case "$(refocus mode --session "$session_id" 2>/dev/null)" in
+        *" off "*) parts+=("$(show refocus "$gray" "$bell_off")") ;;
+        *" on "*) parts+=("$(show refocus "$green" "$bell")") ;;
+    esac
+fi
+
+[ ${#parts[@]} -gt 0 ] || exit 0
+sep=" "
+out="${parts[0]}"
+for p in "${parts[@]:1}"; do out="$out$sep$p"; done
+printf '%s\n' "$out"
