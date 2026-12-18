@@ -30,6 +30,7 @@ export PATH=/usr/local/bin:/usr/local/sbin:/opt/homebrew/bin:/opt/homebrew/sbin:
 export PATH=node_modules/.bin:/usr/local/share/npm/bin:$PATH # Node/NPM
 export PATH=bin:$PATH
 export PATH=$HOME/.local/bin:$PATH # uv
+export PATH=$PATH:$HOME/.docker/bin # Docker Desktop
 
 # Functions
 source ~/.dotfiles/functions.sh
