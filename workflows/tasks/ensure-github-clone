@@ -44,5 +44,10 @@ fi
 
 echo "Cloned $org/$repo to $target_dir" >&2
 
+if [[ " ${CLAUDE_TRUSTED_ORGS:-} " == *" $org "* ]]; then
+    trust_claude_folder "$target_dir" && echo "Trusted $target_dir in Claude" >&2 \
+        || echo "Warning: could not mark $target_dir trusted in Claude" >&2
+fi
+
 # Output the directory path for consumption by other tasks
 echo "$target_dir"

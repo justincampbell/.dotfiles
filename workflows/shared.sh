@@ -101,6 +101,24 @@ get_github_repo_path() {
     echo "$HOME/Code/$org/$repo"
 }
 
+# Mark a folder trusted in Claude (as answering Yes to its trust prompt would), so
+# sessions there start without the prompt. ensure-github-clone does this for new
+# clones of orgs in CLAUDE_TRUSTED_ORGS (space-separated, set in ~/.profile.local).
+# Claude keys trust by repository, so a repo's worktrees are covered too. Running
+# Claude sessions also rewrite ~/.claude.json, so a race can drop this; the prompt
+# then shows once.
+trust_claude_folder() {
+    local dir="$1" config="$HOME/.claude.json" tmp
+    [ -f "$config" ] || return 0
+    tmp=$(mktemp "$config.XXXXXX") || return 1
+    if jq --arg d "$dir" '.projects[$d] = ({allowedTools: [], mcpContextUris: [], mcpServers: {}, enabledMcpjsonServers: [], disabledMcpjsonServers: []} + (.projects[$d] // {}) + {hasTrustDialogAccepted: true})' "$config" > "$tmp"; then
+        chmod 600 "$tmp" && mv "$tmp" "$config"
+    else
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
 # Extract YAML frontmatter from markdown files
 parse_frontmatter() {
     local file="$1"
