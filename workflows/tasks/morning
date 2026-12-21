@@ -1,7 +1,8 @@
 #!/bin/bash
-# Bring the day up after a reboot: the refocus queue in the Review session, the Assistant and a planning
-# tab for every remembered Linear project/initiative still open, whatever work/morning.sh adds,
-# then the tools session. Tabs parked in wait-for-wake are only listed unless --parked restores them.
+# Bring the day up after a reboot: the refocus queue in the Review session, the Assistant and the
+# planning tabs pinned in ~/.config/workflows/morning-planning (other open Linear projects and
+# initiatives are only listed), whatever work/morning.sh adds, then the tools session.
+# Tabs parked in wait-for-wake are only listed unless --parked restores them.
 # Idempotent: anything already running is left alone. Never moves the user's view.
 # Usage: morning [--dry-run] [--parked]
 
@@ -20,7 +21,7 @@ for arg in "$@"; do
     case "$arg" in
         --dry-run) dry_run=true ;;
         --parked) restore_parked=true ;;
-        *) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+        *) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
     esac
 done
 
@@ -50,12 +51,21 @@ ensure_refocus() {
     fi
 }
 
+# Claude names of the planning tabs to start every morning besides the Assistant, one per
+# line (# starts a comment). The other remembered projects are only listed.
+morning_pinned_file="${XDG_CONFIG_HOME:-$HOME/.config}/workflows/morning-planning"
+
+is_pinned() {
+    [ -f "$morning_pinned_file" ] || return 1
+    sed 's/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//' "$morning_pinned_file" | grep -qxF -- "$1"
+}
+
 start_planning_tabs() {
     say "Planning"
     note "assistant"
     run start-planning assistant || skipped+=("planning assistant: start-planning failed")
     [ -n "${LINEAR_API_KEY:-}" ] || { note "LINEAR_API_KEY is unset, skipping planning tabs"; return; }
-    local key type slug name entity
+    local key type slug name entity quiet=0
     while IFS=$'\t' read -r key name; do
         [[ "$key" =~ ^(project|initiative)-(.+)$ ]] || continue
         type="${BASH_REMATCH[1]}"
@@ -68,10 +78,16 @@ start_planning_tabs() {
             note "$name: done in Linear, skipping (drop $key from $claude_session_names_file to stop checking)"
             continue
         fi
+        if ! is_pinned "$name"; then
+            note "$name: not started (not in $morning_pinned_file)"
+            quiet=$((quiet + 1))
+            continue
+        fi
         note "$name"
         run start-planning "$(jq -r .url <<< "$entity")" \
             || skipped+=("planning $name: start-planning failed")
     done < <(awk -F'\t' '{ last[$1] = $2; if (!seen[$1]++) order[++n] = $1 } END { for (i = 1; i <= n; i++) print order[i] "\t" last[order[i]] }' "$claude_session_names_file" 2>/dev/null)
+    [ "$quiet" -eq 0 ] || note "start one from Rex: ctrl+b shift+w, then Planning…"
 }
 
 start_tools() {
