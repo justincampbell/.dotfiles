@@ -219,13 +219,23 @@ for f in "${files[@]+"${files[@]}"}"; do stamps+=("$(file_stamp "$f")"); done
 
 reasons=""
 manual=false
-add_reason() { reasons="${reasons}- $1"$'\n'; }
+# The same line twice (gh-watch can report "All CI checks passed" more than once) is listed once
+add_reason() {
+    case "$reasons" in *"- $1"$'\n'*) return ;; esac
+    reasons="${reasons}- $1"$'\n'
+}
 
 pr_seen=0
 refocus_seen=0
 last_until=0
 first_hit=0
+last_hit=0
+shown=""
+# Wake once nothing new has arrived for $settle seconds. Reviewers often leave comments one at
+# a time, so a review or comment stretches that to $comment_settle; $max_settle caps the wait.
 settle="${WAKE_SETTLE:-20}"
+comment_settle="${WAKE_COMMENT_SETTLE:-180}"
+max_settle="${WAKE_MAX_SETTLE:-900}"
 
 clear
 printf '\033[1m%s %s\033[0m  %s\n' "$([ -n "$done_flag" ] && echo "Done, parked" || echo Parked)" "$(date '+%a %H:%M')" "$status"
@@ -248,7 +258,10 @@ while :; do
                     [ "$(cat "$sd/pr-conflict" 2>/dev/null)" = "$pr $pr_head" ] && continue
                     case " $pr_events " in *" conflict "*) echo "$pr $pr_head" > "$sd/pr-conflict" ;; esac
                 fi
-                case " $pr_events " in *" $crit "*) add_reason "$summary" ;; esac
+                case " $pr_events " in *" $crit "*)
+                    add_reason "$summary"
+                    case "$crit" in review|comment) [ "$settle" -gt 0 ] && settle=$comment_settle ;; esac ;;
+                esac
                 [ "$crit" = merged ] && { merged=true; pr_ended=MERGED; }
                 [ "$crit" = closed ] && pr_ended=CLOSED
             done < <(sed -n "$((pr_seen + 1)),${total}p" "$sd/pr.jsonl" | while IFS= read -r line; do pr_reason <<< "$line"; done)
@@ -266,8 +279,9 @@ while :; do
     if [ -f "$sd/refocus.jsonl" ]; then
         total=$(wc -l < "$sd/refocus.jsonl" | tr -d ' ')
         if [ "$total" -gt "$refocus_seen" ]; then
-            while IFS= read -r r; do add_reason "$r"; settle=0; done < <(sed -n "$((refocus_seen + 1)),${total}p" "$sd/refocus.jsonl" \
-                | grep '^{' | jq -r 'select(.event == "answered") | "Refocus answer on \(.item.id) \"\(.item.title)\": \(.item.answer.choice // "")\(if .item.answer.text then " " + .item.answer.text else "" end)"' 2>/dev/null)
+            # NUL-separated, so an answer's text with several lines stays one reason
+            while IFS= read -r -d '' r; do add_reason "$r"; settle=0; done < <(sed -n "$((refocus_seen + 1)),${total}p" "$sd/refocus.jsonl" \
+                | grep '^{' | jq -j 'select(.event == "answered") | "Refocus answer on \(.item.id) \"\(.item.title)\": \(.item.answer.choice // "")\(if .item.answer.text then " " + .item.answer.text else "" end)\u0000"' 2>/dev/null)
             refocus_seen=$total
         fi
     fi
@@ -298,12 +312,15 @@ while :; do
         done
     fi
 
-    if [ -n "$reasons" ] && [ "$first_hit" = 0 ]; then
-        first_hit=$now
-        printf '\n%s waking in %ss:\n%s' "$(date '+%H:%M')" "$settle" "$reasons"
+    if [ "$reasons" != "$shown" ]; then
+        [ "$first_hit" = 0 ] && first_hit=$now
+        last_hit=$now
+        printf '\n%s waking once quiet for %ss:\n%s' "$(date '+%-I:%M %p')" "$settle" "${reasons#"$shown"}"
+        shown=$reasons
     fi
-    # Wait a moment after the first reason so a burst (review + comments) lands as one wake; an inbox message or refocus answer is already complete
-    [ "$first_hit" != 0 ] && [ $((now - first_hit)) -ge "$settle" ] && break
+    # Wait until nothing new arrives for a while, so a burst (a review and its comments) lands as
+    # one wake; an inbox message or refocus answer is already complete (settle 0)
+    [ "$first_hit" != 0 ] && { [ $((now - last_hit)) -ge "$settle" ] || [ $((now - first_hit)) -ge "$max_settle" ]; } && break
 
     if read -rsn1 -t 2 key 2> /dev/null; then
         [ -z "$key" ] && { manual=true; break; }
