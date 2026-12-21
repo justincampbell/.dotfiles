@@ -58,5 +58,8 @@
     "command": "npx -y ccstatusline@latest",
     "padding": 0
   },
-  "useAutoModeDuringPlan": true
+  "useAutoModeDuringPlan": true,
+  "env": {
+    "CLAUDE_CODE_SUBAGENT_MODEL": "opus"
+  }
 }

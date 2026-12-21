@@ -10,6 +10,8 @@ You're starting a planning session for a Linear project or initiative: {{arg1}}
 
 Its folder already exists under `projects/` or `initiatives/`, named after the URL's last segment. Follow "Planning sessions" in this vault's `CLAUDE.md` for what to do on start: fetch it from Linear, create or update the folder note, gather context from Notion and Slack, check in with the Assistant, then report.
 
+Your subagents run on Opus by default. Pass `model: "fable"` on an Agent call only when the subagent's task is planning or building the bigger picture (weighing a design, shaping a plan, synthesizing across sources), not for reading code, searching, or counting.
+
 ## Workers
 
 To start a worker on a Linear issue, pass the repo it belongs to, since the issue doesn't say: `WORKFLOW_REPO=<org/repo> start-workflow start-linear-issue <issue URL>` (the repo as it is cloned under `~/Code/<org>/`; add `WORKFLOW_BRIEF=<file>` for what the plan already decides). The worker gets a worktree on the issue's Linear branch.
