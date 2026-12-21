@@ -96,6 +96,8 @@ if [ -x "$(command -v claude)" ]; then
   for plugin in agent-mode@justincampbell-agent-plugins codex@justincampbell-agent-plugins gh-watch@gh-watch github-block-comments@justincampbell-agent-plugins refocus@refocus; do
     claude plugin install "$plugin" || true
   done
+  # Neovim control for every session; Neovim's nvim-mcp plugin builds the server into ~/.local/bin
+  claude mcp get nvim > /dev/null 2>&1 || claude mcp add -s user nvim -- nvim-mcp --connect auto || true
 fi
 
 # Rex
