@@ -2,13 +2,7 @@ name: tools
 root: ~/.dotfiles
 
 windows:
-  - agent-plugins:
-      root: ~/Code/justincampbell/agent-plugins
-      command: $WORKFLOW_AI_CLI
   - dotfiles: $WORKFLOW_AI_CLI
-  - refocus:
-      root: ~/Code/justincampbell/refocus
-      command: $WORKFLOW_AI_CLI
-  - revise:
-      root: ~/Code/justincampbell/revise
+  - justincampbell:
+      root: ~/Code/justincampbell
       command: $WORKFLOW_AI_CLI
