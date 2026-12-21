@@ -31,6 +31,6 @@ For CI, find the failing checks with `gh pr checks`, then read each failed run's
 ## xit spec PRs
 
 If this is a PR that skips a flaky test (changes `it` to `xit`):
-1. Approve the PR and mark it ready to merge (`gh pr merge --auto --squash`)
+1. Approve the PR and arm auto-merge with a bare `gh pr merge <number> --auto --squash`; never merge directly. First check whether its base branch has a merge queue: `gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){mergeQueue(branch:"<base>"){url}}}' --jq .data.repository.mergeQueue.url` prints a URL when it does. With a queue, arm it as is. Without one, bring the branch up to date first with `gh pr update-branch <number> --rebase`, which rebases it on GitHub with no local push: a stale branch can otherwise merge without its checks having run on the current base.
 2. Create a Linear issue with the Linear tools (`save_issue`) to fix the flaky test. Include the PR branch name as the merge base for the fix.
 3. Spawn a worktree to work on the fix in this PR's repo: `WORKFLOW_REPO=<org/repo> start-workflow start-linear-issue <issue-url>`

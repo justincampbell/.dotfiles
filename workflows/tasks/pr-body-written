@@ -1,0 +1,24 @@
+#!/bin/bash
+# Exit 0 when a pull request's description has been written: it is not empty and is not
+# the repo's pull request template unchanged. Whitespace is ignored when comparing, since
+# GitHub stores line endings its own way. Run it inside a checkout of the PR's repo, where
+# the template is looked up. A worker waiting for the description parks with
+# `end-workflow-session --wake until:'pr-body-written <number>'`.
+# Usage: pr-body-written [<number|url>]   (default: the current branch's PR)
+
+set -euo pipefail
+
+export PATH="$HOME/.dotfiles/bin:$HOME/.dotfiles/workflows/tasks:$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+
+squash() { tr -d '[:space:]'; }
+
+body=$(gh pr view ${1:+"$1"} --json body --jq .body | squash)
+[ -n "$body" ] || exit 1
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+for template in .github/pull_request_template.md .github/PULL_REQUEST_TEMPLATE.md \
+    pull_request_template.md PULL_REQUEST_TEMPLATE.md docs/pull_request_template.md; do
+    [ -f "$root/$template" ] || continue
+    [ "$body" != "$(squash < "$root/$template")" ] || exit 1
+done
+exit 0

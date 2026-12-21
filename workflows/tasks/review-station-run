@@ -165,7 +165,7 @@ fi
 if [ "$heard" = false ]; then
     message="Review station ${station:-$(basename "$done_file" .done)} closed with verdict: $verdict."
     if [ "$verdict" = approve ] && [ -n "${REVIEW_AUTHOR:-}" ]; then
-        message="$message Your PR is approved: take it out of draft (mark it ready and enable auto-merge), using the repo's pull-request skill if it has one."
+        message="$message Your PR is approved: take it out of draft (mark it ready and enable auto-merge), using the repo's pull-request skill if it has one, but only once its description is written: while pr-body-written <PR number> exits 1, leave it in draft as your workflow prompt says."
         [ "$feedback" = true ] && message="$message The reviewer's comments are in $comments; address them first."
     elif [ "$feedback" = true ]; then
         message="$message The reviewer's comments are in $comments; read them and act on them."
