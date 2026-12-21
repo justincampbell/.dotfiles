@@ -218,9 +218,7 @@ return {
                 end,
                 desc = "Go to definition"
             },
-            { "gr", function() require("fzf-lua").lsp_references() end, desc = "Find references" },
-            { "gi", vim.lsp.buf.implementation, desc = "Go to implementation" },
-            { "gy", vim.lsp.buf.type_definition, desc = "Go to type definition" },
+            -- gr, gi, gy and gD peek with glance.nvim (glance.lua)
             { "K", vim.lsp.buf.hover, desc = "Show documentation" },
             { "<Leader>=", function() vim.lsp.buf.format({ async = true }) end, desc = "Format buffer" },
         },
