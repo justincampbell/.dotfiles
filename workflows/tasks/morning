@@ -1,5 +1,5 @@
 #!/bin/bash
-# Bring the day up after a reboot: the refocus queue in the Review session, the Assistant and the
+# Bring the day up after a reboot: the refocus queue in the Review session, the Assistant, its watcher, and the
 # planning tabs pinned in ~/.config/workflows/morning-planning (other open Linear projects and
 # initiatives are only listed), whatever work/morning.sh adds, then the tools session.
 # Tabs parked in wait-for-wake are only listed unless --parked restores them.
@@ -64,6 +64,8 @@ start_planning_tabs() {
     say "Planning"
     note "assistant"
     run start-planning assistant || skipped+=("planning assistant: start-planning failed")
+    note "watcher"
+    run start-planning watcher || skipped+=("planning watcher: start-planning failed")
     [ -n "${LINEAR_API_KEY:-}" ] || { note "LINEAR_API_KEY is unset, skipping planning tabs"; return; }
     local key type slug name entity quiet=0
     while IFS=$'\t' read -r key name; do

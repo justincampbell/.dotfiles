@@ -1,7 +1,7 @@
 #!/bin/bash
 # Start a planning tab for a Linear project or initiative, or the Assistant (a Claude in the
 # vault with no entity), in the planning Rex session
-# Usage: start-planning [--name NAME] <linear-project-or-initiative-url|assistant>
+# Usage: start-planning [--name NAME] <linear-project-or-initiative-url|assistant|watcher>
 #        start-planning --suggest-name <url|assistant>   JSON {remembered, suggestion} for
 #                                                       Claude's --name; starts nothing
 # Without --name, a new entity's name is asked on a tty, else the suggestion is used.
@@ -20,7 +20,7 @@ source "$SCRIPT_DIR/../shared.sh"
 source "$SCRIPT_DIR/../layout.sh"
 
 usage() {
-    echo "Usage: $0 [--name NAME | --suggest-name] <linear-project-or-initiative-url|assistant>" >&2
+    echo "Usage: $0 [--name NAME | --suggest-name] <linear-project-or-initiative-url|assistant|watcher>" >&2
     exit 1
 }
 
@@ -123,6 +123,21 @@ if [ "$url" = assistant ]; then
     prompt_path=$(write_prompt "$key" "$prompt_file")
     ai_cli="${WORKFLOW_AI_CLI:-claude} --name $(printf '%q' "$claude_name")$(channel_flags)"
     open_planning_tab "$key" assistant "$claude_name" "$ai_cli" "$ai_cli -- \"\$(cat $(printf '%q' "$prompt_path"))\"" > /dev/null
+    exit 0
+fi
+
+# The watcher: a small Sonnet session beside the Assistant that checks Slack and Gmail every few
+# minutes and messages the Assistant when something is new. Its instructions live in the vault
+# (assistant/watcher.md), so this only starts it, always under the name "watcher".
+if [ "$url" = watcher ]; then
+    key="planning:watcher"
+    if [ -n "$(ai_block_for "$key")" ]; then
+        echo "Watcher tab already exists" >&2
+        exit 0
+    fi
+    ai_cli="${WORKFLOW_AI_CLI:-claude} --name watcher --model sonnet"
+    prompt="You're the watcher: follow assistant/watcher.md (On start), and never exit on your own."
+    open_planning_tab "$key" watcher watcher "$ai_cli" "$ai_cli -- $(printf '%q' "$prompt")" > /dev/null
     exit 0
 fi
 
