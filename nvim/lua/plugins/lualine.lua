@@ -37,7 +37,8 @@ return {
                 },
 
                 lualine_c = {
-                    "filename",
+                    -- The path from Neovim's folder (the repo root when opened there), not just the name
+                    { "filename", path = 1 },
                 },
 
                 lualine_x = {},
