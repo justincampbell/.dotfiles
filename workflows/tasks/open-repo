@@ -12,7 +12,8 @@ DOTFILES_DIR="${HOME}/.dotfiles"
 source "$DOTFILES_DIR/workflows/shared.sh"
 
 # Projects: the dotfiles, plus git repos in ~/Code (dirs with a .git directory) and any dir
-# there containing a .workflow.yml, excluding git worktrees (.git is a FILE).
+# there containing a .workflow.yml, excluding git worktrees (.git is a FILE). The most recently
+# changed come first, by when a file was last added to or removed from the project's own folder.
 list_projects() {
     {
         echo "$DOTFILES_DIR"
@@ -23,7 +24,7 @@ list_projects() {
                 echo "$dir"
             fi
         done
-    } | sort -u \
+    } | sort -u | tr '\n' '\0' | xargs -0 stat -f '%m%t%N' | sort -rn | cut -f2- \
         | sed "s|^${HOME}/Code/||; s|^${HOME}/|~/|"
 }
 
