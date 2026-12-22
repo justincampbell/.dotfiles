@@ -69,7 +69,7 @@ start_planning_tabs() {
     [ -n "${LINEAR_API_KEY:-}" ] || { note "LINEAR_API_KEY is unset, skipping planning tabs"; return; }
     local key type slug name entity quiet=0
     while IFS=$'\t' read -r key name; do
-        [[ "$key" =~ ^(project|initiative)-(.+)$ ]] || continue
+        [[ "$key" =~ ^(project|initiative|issue)-(.+)$ ]] || continue
         type="${BASH_REMATCH[1]}"
         slug="${BASH_REMATCH[2]}"
         if ! entity=$(linear_entity "$type" "$slug" 2>/dev/null); then

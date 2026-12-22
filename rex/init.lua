@@ -105,6 +105,8 @@ end
 
 -- A Linear issue doesn't name its repo: pick a local clone (linked PRs' repos and the team's
 -- last repo come first; checkout-linear-issue remembers the pick), then start a worker in it.
+-- Its first item starts or resumes a planning session for the issue instead.
+local planning_flow  -- defined below; a Linear issue can start one
 local function linear_issue_flow(ctx, url)
   local issue = helper_json(ctx, { "linear-repos", url })
   local repo = rex.ui.pick{
@@ -113,6 +115,8 @@ local function linear_issue_flow(ctx, url)
     items = issue.items,
   }
   if repo == nil then return end
+  -- "Start planning session" / "Resume planning": a planning tab for the issue, not a worker
+  if repo == "planning" then return planning_flow(ctx, url) end
   local command = "WORKFLOW_REPO=" .. shell_quote(repo) .. " "
     .. shell_quote(dotfiles .. "/workflows/tasks/launch-workflow") .. " start-linear-issue " .. shell_quote(url)
   helper(ctx, { "popup", "--background", "start-linear-issue " .. issue.identifier:lower(), home, command .. " && exit" })
@@ -169,7 +173,7 @@ local function while_loading(message, fn)
 end
 
 local function planning_item(c)
-  local kind = ({ project = "Project", initiative = "Initiative" })[c.kind]
+  local kind = ({ project = "Project", initiative = "Initiative", issue = "Issue" })[c.kind]
   local subtitle
   if kind then subtitle = kind .. (c.state ~= "" and (" · " .. c.state) or "") end
   local icon = c.kind == "assistant" and "person" or (c.started and "clock" or "document")
@@ -177,7 +181,7 @@ local function planning_item(c)
 end
 
 -- Pick a planning tab (or take a Linear URL), ask for a new one's Claude name, and start it.
-local function planning_flow(ctx, target)
+planning_flow = function(ctx, target)
   if target == nil then
     local function load() return helper_json(ctx, { "planning", "items" }) end
     local choices

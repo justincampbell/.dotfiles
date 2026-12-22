@@ -6,6 +6,10 @@
 # org/repo of a local clone under ~/Code/<org>/ (or of a linked PR's repo, cloned on launch).
 # Order: repos of the issue's linked GitHub PRs, then the repo last used for its team
 # (checkout-linear-issue remembers it), then the rest.
+#
+# With WORKFLOW_PLANNING_DIR set, a "planning" item comes first: "Resume planning" when the
+# issue already has a planning folder, else "Start planning session". Choosing it runs
+# start-planning on the issue instead of a worker.
 
 set -euo pipefail
 
@@ -16,7 +20,19 @@ identifier=$(linear_issue_from_url "${1:-}") || { echo "Usage: linear-issue-repo
 issue=$(linear_issue "$identifier") || { echo "Could not load $identifier from Linear" >&2; exit 1; }
 team=$(jq -r .team <<< "$issue")
 
-local_clones | jq -R -s -c --argjson issue "$issue" --arg remembered "$(remembered_linear_repo "$team")" '
+# The planning item, as JSON, or null without a planning dir
+planning=null
+if [ -n "${WORKFLOW_PLANNING_DIR:-}" ]; then
+    slug=$(echo "$identifier" | tr '[:upper:]' '[:lower:]')
+    if [ -d "$WORKFLOW_PLANNING_DIR/issues/$slug" ]; then
+        name=$(remembered_claude_session_name "issue-$slug")
+        planning=$(jq -nc --arg n "$name" '{id: "planning", title: "Resume planning"} + (if $n != "" then {subtitle: "Planning session \($n)"} else {} end)')
+    else
+        planning='{"id": "planning", "title": "Start planning session"}'
+    fi
+fi
+
+local_clones | jq -R -s -c --argjson issue "$issue" --argjson planning "$planning" --arg remembered "$(remembered_linear_repo "$team")" '
     [split("\n")[] | select(length > 0)] as $clones
     | ($issue.team | ascii_upcase) as $team
     | [$clones[] | {id: ., key: ascii_downcase}] as $all
@@ -26,5 +42,5 @@ local_clones | jq -R -s -c --argjson issue "$issue" --arg remembered "$(remember
         | .subtitle = "Last used for \($team)"] as $last
     | ($linked + $last) as $first
     | {identifier: $issue.identifier, title: $issue.title, team: $issue.team,
-       items: [($first + [$all[] | select(.key as $k | all($first[]; .key != $k))])[]
-               | {id, title: .id} + (if .subtitle then {subtitle} else {} end)]}'
+       items: ([$planning | select(.)] + [($first + [$all[] | select(.key as $k | all($first[]; .key != $k))])[]
+               | {id, title: .id} + (if .subtitle then {subtitle} else {} end)])}'

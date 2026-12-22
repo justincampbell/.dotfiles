@@ -6,9 +6,11 @@ windows:
     command: "{{ai_cli}}"
 ---
 
-You're starting a planning session for a Linear project or initiative: {{arg1}}
+You're starting a planning session for a Linear project, initiative or issue: {{arg1}}
 
-Its folder already exists under `projects/` or `initiatives/`, named after the URL's last segment. Follow "Planning sessions" in this vault's `CLAUDE.md` for what to do on start: fetch it from Linear, create or update the folder note, gather context from Notion and Slack, check in with the Assistant, then report.
+Its folder already exists under `projects/`, `initiatives/` or `issues/`, named after the URL's last segment (for an issue, its lowercase identifier, such as `issues/eng-123/`). Follow "Planning sessions" in this vault's `CLAUDE.md` for what to do on start: fetch it from Linear, create or update the folder note, gather context from Notion and Slack, check in with the Assistant, then report.
+
+An issue's plan is the issue and its sub-issues: fetch it with its sub-issues, relations and parent, and treat the sub-issues as this plan's work. Its project or initiative may have its own planning session: find it with `planning-sessions` and `SendMessage` it on start, to say which issue you own and to agree which of you briefs the workers on it.
 
 Your subagents run on Opus by default. Pass `model: "fable"` on an Agent call only when the subagent's task is planning or building the bigger picture (weighing a design, shaping a plan, synthesizing across sources), not for reading code, searching, or counting.
 

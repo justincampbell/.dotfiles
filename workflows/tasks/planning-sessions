@@ -17,9 +17,9 @@ all=false
 planning_dir="${WORKFLOW_PLANNING_DIR:-}"
 [ -f "$claude_session_names_file" ] || exit 0
 
-# Keys are <project|initiative>-<slug>; start-planning keeps the tab's state under
+# Keys are <project|initiative|issue>-<slug>; start-planning keeps the tab's state under
 # planning:<type>/<slug> and the folder note at <type>s/<slug>/<slug>.md.
-grep -E '^(project|initiative)-' "$claude_session_names_file" | while IFS=$'\t' read -r key name; do
+grep -E '^(project|initiative|issue)-' "$claude_session_names_file" | while IFS=$'\t' read -r key name; do
     type="${key%%-*}"
     slug="${key#*-}"
     if [ "$all" = false ]; then

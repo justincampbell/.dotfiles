@@ -1,6 +1,6 @@
 #!/bin/bash
 # Planning choices for the Rex picker (the workflow_planning action in rex/init.lua): the
-# Assistant, recent local dirs, and active Linear projects/initiatives.
+# Assistant, recent local dirs (issues' too), and active Linear projects/initiatives.
 # Usage: planning-picker --json      the choices: [{kind, id, name, state, started, target}],
 #                                    where target is the argument start-planning takes
 #        planning-picker --cache     fresh, stale, or none: whether --json has to wait on Linear
@@ -74,7 +74,7 @@ load_entities() {
 # List local planning dirs as: mtime<TAB>type<TAB>slug<TAB>dirname
 list_local() {
     local type d
-    for type in project initiative; do
+    for type in project initiative issue; do
         [ -d "$planning_dir/${type}s" ] || continue
         for d in "$planning_dir/${type}s"/*/; do
             [ -d "$d" ] || continue
@@ -99,6 +99,8 @@ list_choices() {
             k = $2 "/" $3
             if (k in seen) next
             seen[k] = 1; nm = name[k]
+            # An issue dir is named by its identifier alone, with no name part to strip
+            if (nm == "" && $2 == "issue") nm = toupper($4)
             if (nm == "") { nm = $4; sub(/-[^-]*$/, "", nm); gsub("-", " ", nm) }
             print $2, $3, 1, (nm == "" ? "(no title)" : nm), state[k]
         }

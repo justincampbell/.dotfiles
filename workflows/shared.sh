@@ -165,11 +165,28 @@ linear_api() {
     jq '.data' <<< "$response"
 }
 
-# Print "<project|initiative> <slug>" for a Linear project or initiative URL, where <slug> is
-# the URL's name-plus-short-ID segment (blueprint-rest-api-3fa9c1d2); fails for other URLs.
+# Print "<project|initiative|issue> <slug>" for a Linear project, initiative or issue URL. A
+# project's or initiative's slug is the URL's name-plus-short-ID segment
+# (blueprint-rest-api-3fa9c1d2); an issue's is its lowercase identifier (eng-123), since the
+# title part of an issue URL changes with the title. Fails for other URLs.
 linear_entity_from_url() {
-    [[ "$1" =~ linear\.app/[^/]+/(project|initiative)/([^/?#]+) ]] || return 1
-    echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+    if [[ "$1" =~ linear\.app/[^/]+/(project|initiative)/([^/?#]+) ]]; then
+        echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+    elif [[ "$1" =~ linear\.app/[^/]+/issue/([A-Za-z0-9]+-[0-9]+) ]]; then
+        echo "issue $(echo "${BASH_REMATCH[1]}" | tr '[:upper:]' '[:lower:]')"
+    else
+        return 1
+    fi
+}
+
+# Print a Claude name for an issue's planning session: the first three words of its title,
+# lowercase and dash-joined ("fix-the-login"), else the identifier.
+# Usage: issue_name_suggestion <identifier>
+issue_name_suggestion() {
+    local title
+    title=$(linear_entity issue "$1" 2>/dev/null | jq -r '.name // empty') || true
+    title=$(printf '%s' "$title" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' ' ' | awk '{ print $1, $2, $3 }' | sed 's/ *$//; s/ /-/g')
+    echo "${title:-$1}"
 }
 
 # Print the canonical URL (name slug plus short ID) of a Linear project or initiative by UUID.
@@ -179,11 +196,15 @@ linear_entity_url_by_id() {
     linear_api "$query" "$(jq -nc --arg id "$2" '{id: $id}')" | jq -er '.r.url // empty'
 }
 
-# Print a Linear project or initiative as JSON {name, url, state, done}.
-# Usage: linear_entity <project|initiative> <slug>
+# Print a Linear project, initiative or issue as JSON {name, url, state, done}.
+# Usage: linear_entity <project|initiative|issue> <slug>
 linear_entity() {
     local type="$1" slug_id="${2##*-}" query
-    if [ "$type" = project ]; then
+    if [ "$type" = issue ]; then
+        query='query($id: String!) { r: issue(id: $id) { title url state { name type } } }'
+        linear_api "$query" "$(jq -nc --arg id "$2" '{id: $id | ascii_upcase}')" \
+            | jq -e '.r | select(.) | {name: .title, url, state: .state.name, done: (.state.type == "completed" or .state.type == "canceled")}'
+    elif [ "$type" = project ]; then
         query='query($s: String!) { r: projects(first: 1, filter: {slugId: {eq: $s}}) { nodes { name url status { name type } } } }'
         linear_api "$query" "$(jq -nc --arg s "$slug_id" '{s: $s}')" \
             | jq -e '.r.nodes[0] | select(.) | {name, url, state: .status.name, done: (.status.type == "completed" or .status.type == "canceled")}'
