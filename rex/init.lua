@@ -204,6 +204,23 @@ local function planning_flow(ctx, target)
   helper(ctx, { "popup", "--background", "Planning: " .. name, home, command .. " " .. shell_quote(target) .. " && exit" })
 end
 
+-- Open project: the list is a Rex picker rather than fzf in a popup, because a popup opened
+-- just after the Workflow picker doesn't get keyboard focus. Opening it runs in a small popup.
+local function open_repo(ctx, project)
+  if project == nil then
+    local r, err = rex.exec({ dotfiles .. "/workflows/tasks/open-repo", "--list" }, { timeout = 10 })
+    if r == nil then error(err, 0) end
+    if not r.ok then error(trim(r.stderr ~= "" and r.stderr or "open-repo --list failed"), 0) end
+    local items = {}
+    for line in r.stdout:gmatch("[^\n]+") do
+      items[#items + 1] = { id = line, title = line, icon = "folder" }
+    end
+    project = rex.ui.pick{ title = "Open project", placeholder = "Filter projects", items = items }
+    if project == nil then return end
+  end
+  return result(helper(ctx, { "run", "open-repo", project }))
+end
+
 -- The static entries, in menu order.
 local cleanup_menu
 
@@ -216,7 +233,8 @@ local entries = {
   { id = "edit-project", title = "Edit project…", icon = "gear", run = edit_project },
   { id = "cleanup", title = "Clean up worktree / close tab", icon = "terminal",
     confirm = { "Clean up this worktree and close its tab?", "Yes, clean up" }, detached = true },
-  { id = "open-repo", title = "Open project…", icon = "folder" },
+  { id = "open-repo", title = "Open project…", icon = "folder",
+    run = function(ctx, text) return open_repo(ctx, text) end },
   { id = "clone-repo", title = "Clone project…", icon = "globe",
     input = { title = "Clone project", placeholder = "GitHub URL or org/repo" } },
   { id = "create-repo", title = "New project…", icon = "plus",

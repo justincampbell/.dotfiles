@@ -216,7 +216,14 @@ cmd_run() {
         idea)
             [ -n "$text" ] || die "idea needs text"
             popup "Idea" "$dir" "$(task start-idea) $q && exit" ;;
-        open-repo) popup "Open project" "$HOME" "$(task open-repo) && exit" ;;
+        open-repo)
+            # With a project (the Rex picker's choice) the popup only shows the opening; without
+            # one it holds fzf, for runs outside Rex's picker.
+            if [ -n "$text" ]; then
+                popup "Open project" "$HOME" "$(task open-repo) $q && exit" '[0.2,0.3,0.6,0.35]'
+            else
+                popup "Open project" "$HOME" "$(task open-repo) && exit"
+            fi ;;
         clone-repo)
             [ -n "$text" ] || die "clone-repo needs a URL or org/repo"
             popup "Clone project" "$HOME" "$(task clone-github-repo) $q && exit" ;;

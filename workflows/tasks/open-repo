@@ -1,26 +1,37 @@
 #!/bin/bash
 # Opens a repo as a tab in the Rex session its .workflow.yml names (session: key), or else the
 # session named after the repo, which a worktree shares with its base clone
+#
+# Usage: open-repo            pick a project with fzf
+#        open-repo --list     print the projects, one per line, as the picker shows them
+#        open-repo <project>  open one of those projects
 
 set -euo pipefail
 
 DOTFILES_DIR="${HOME}/.dotfiles"
 source "$DOTFILES_DIR/workflows/shared.sh"
 
-# Fuzzy-find projects: the dotfiles, plus git repos in ~/Code (dirs with a .git directory)
-# and any dir there containing a .workflow.yml, excluding git worktrees (.git is a FILE).
-selected=$( {
-    echo "$DOTFILES_DIR"
-    find ~/Code -maxdepth 3 -name ".git" -type d 2>/dev/null | sed 's|/\.git$||'
-    find ~/Code -maxdepth 3 -name ".workflow.yml" 2>/dev/null | while read -r f; do
-        dir=$(dirname "$f")
-        if [ ! -f "$dir/.git" ]; then
-            echo "$dir"
-        fi
-    done
-} | sort -u \
-    | sed "s|^${HOME}/Code/||; s|^${HOME}/|~/|" \
-    | fzf --prompt="Project> " --height=100%)
+# Projects: the dotfiles, plus git repos in ~/Code (dirs with a .git directory) and any dir
+# there containing a .workflow.yml, excluding git worktrees (.git is a FILE).
+list_projects() {
+    {
+        echo "$DOTFILES_DIR"
+        find ~/Code -maxdepth 3 -name ".git" -type d 2>/dev/null | sed 's|/\.git$||'
+        find ~/Code -maxdepth 3 -name ".workflow.yml" 2>/dev/null | while read -r f; do
+            dir=$(dirname "$f")
+            if [ ! -f "$dir/.git" ]; then
+                echo "$dir"
+            fi
+        done
+    } | sort -u \
+        | sed "s|^${HOME}/Code/||; s|^${HOME}/|~/|"
+}
+
+case "${1:-}" in
+    --list) list_projects; exit 0 ;;
+    "") selected=$(list_projects | fzf --prompt="Project> " --height=100%) ;;
+    *) selected="$1" ;;
+esac
 
 if [ -z "$selected" ]; then
     echo "No repo selected."
