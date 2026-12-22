@@ -377,9 +377,21 @@ local function focused_cwd(ctx)
   return cwd or home
 end
 
--- A pane beside the focused one, in its directory, zoomed to fill the window, with a command
--- typed into its shell, so the pane stays a shell when the command exits. Tools for a worktree
--- stay in its window: ctrl+b z unzooms to see the others, ctrl+b h/l moves between them.
+-- Split the way the app's Split Pane Best Fit does: along the pane's longer side, measured in
+-- pixels, so a wide pane gets a pane to its right and a tall one a pane below.
+local function best_fit_direction(ctx)
+  local s = rex.block.call(terminal, "size", { block_id = ctx.block_id })
+  if s and s.columns and s.rows and s.cell_width_px and s.cell_height_px
+      and s.rows * s.cell_height_px > s.columns * s.cell_width_px then
+    return "vertical"
+  end
+  return "horizontal"
+end
+
+-- A pane beside or below the focused one (best fit), in its directory, zoomed to fill the
+-- window, with a command typed into its shell, so the pane stays a shell when the command
+-- exits. Tools for a worktree stay in its window: ctrl+b z unzooms to see the others, ctrl+b
+-- h/j/k/l moves between them.
 local function pane_with(name, title, command)
   rex.action{
     name = name,
@@ -389,7 +401,7 @@ local function pane_with(name, title, command)
       local created = rex.call("session.new_split", {
         session_id = ctx.session_id,
         anchor_id = ctx.block_id,
-        direction = "horizontal",
+        direction = best_fit_direction(ctx),
         side = "after",
         focus = true,
         layout = rex.layout.block{
